@@ -1,25 +1,69 @@
 import http from 'node:http';
 
-const { getRedditProxyStatus, handleRedditProxyRequest, isAllowedRedditPath } = await import(
+const { getRedditProxyStatus, handleRedditProxyRequest, isAllowedRedditPath, REDDIT_PROXY_USER_AGENT } = await import(
   new URL('../api/redditProxy.ts', import.meta.url).href,
 );
 
 const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST ?? '0.0.0.0';
-const USER_AGENT = process.env.REDDIT_PROXY_USER_AGENT ?? 'web:RedAlt:0.2.0 (public read-only client)';
+const USER_AGENT = process.env.REDDIT_PROXY_USER_AGENT?.trim() || REDDIT_PROXY_USER_AGENT;
 const MIRROR_ENABLED = process.env.ENABLE_MIRROR_FALLBACK?.toLowerCase() === 'true';
 const REDDIT_PROXY_PREFIX = '/api/reddit';
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept',
-};
+// Optional comma-separated origin allowlist. Empty/unset means "*" so the
+// default https://redalt.pages.dev frontend works out of the box. When an
+// allowlist is set, a matching Origin is reflected and Vary: Origin is added;
+// non-matching origins get no Access-Control-Allow-Origin header at all.
+const CORS_ALLOWED_ORIGINS = (process.env.CORS_ALLOWED_ORIGINS ?? '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+const CORS_ALLOW_ALL = CORS_ALLOWED_ORIGINS.length === 0;
 
-function withCors(headers = new Headers()) {
+// Append to Vary instead of overwriting so a Vary the gateway response
+// already carried (e.g. Accept-Encoding) survives; deduplicated,
+// case-insensitive.
+function mergeVary(headers, value) {
+  const existing = headers.get('Vary');
+  const tokens = existing ? existing.split(',').map((token) => token.trim()).filter(Boolean) : [];
+  const seen = new Set(tokens.map((token) => token.toLowerCase()));
+
+  for (const token of value.split(',')) {
+    const trimmed = token.trim();
+
+    if (trimmed && !seen.has(trimmed.toLowerCase())) {
+      tokens.push(trimmed);
+      seen.add(trimmed.toLowerCase());
+    }
+  }
+
+  if (tokens.length > 0) {
+    headers.set('Vary', tokens.join(', '));
+  }
+}
+
+function corsHeaders(origin) {
+  const headers = new Headers();
+
+  if (CORS_ALLOW_ALL) {
+    headers.set('Access-Control-Allow-Origin', '*');
+  } else if (origin && CORS_ALLOWED_ORIGINS.includes(origin)) {
+    headers.set('Access-Control-Allow-Origin', origin);
+  }
+
+  headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept');
+  return headers;
+}
+
+function withCors(headers = new Headers(), origin) {
   const merged = new Headers(headers);
 
-  for (const [key, value] of Object.entries(CORS_HEADERS)) {
+  for (const [key, value] of corsHeaders(origin).entries()) {
     merged.set(key, value);
+  }
+
+  if (!CORS_ALLOW_ALL) {
+    mergeVary(merged, 'Origin');
   }
 
   return merged;
@@ -47,19 +91,24 @@ async function readResponseBody(response) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function sendResponse(res, response) {
-  const headers = withCors(response.headers);
+async function sendResponse(res, response, origin) {
+  const headers = withCors(response.headers, origin);
   const body = await readResponseBody(response);
 
   res.writeHead(response.status, Object.fromEntries(headers.entries()));
   res.end(body ?? undefined);
 }
 
+function requestOrigin(req) {
+  return typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+}
+
 async function proxyRequest(req, res) {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  const origin = requestOrigin(req);
 
   if (req.method === 'OPTIONS') {
-    await sendResponse(res, new Response(null, { status: 204 }));
+    await sendResponse(res, new Response(null, { status: 204 }), origin);
     return;
   }
 
@@ -74,6 +123,7 @@ async function proxyRequest(req, res) {
           'Cache-Control': 'no-store',
         },
       }),
+      origin,
     );
     return;
   }
@@ -88,11 +138,12 @@ async function proxyRequest(req, res) {
           'Cache-Control': 'no-store',
         },
       }),
+      origin,
     );
     return;
   }
 
-  if (url.pathname === '/api/status') {
+  if (url.pathname === '/api/status' || url.pathname === '/status') {
     await sendResponse(
       res,
       new Response(JSON.stringify(getRedditProxyStatus(process.env, { enableMirrorFallback: MIRROR_ENABLED })), {
@@ -102,6 +153,7 @@ async function proxyRequest(req, res) {
           'Cache-Control': 'no-store',
         },
       }),
+      origin,
     );
     return;
   }
@@ -118,6 +170,7 @@ async function proxyRequest(req, res) {
           'Cache-Control': 'no-store',
         },
       }),
+      origin,
     );
     return;
   }
@@ -143,7 +196,7 @@ async function proxyRequest(req, res) {
     body = await readResponseBody(response);
   }
 
-  const headers = withCors(response.headers);
+  const headers = withCors(response.headers, origin);
   res.writeHead(response.status, Object.fromEntries(headers.entries()));
   res.end(body ?? undefined);
 }
@@ -164,6 +217,7 @@ const server = http.createServer((req, res) => {
           'Cache-Control': 'no-store',
         },
       }),
+      requestOrigin(req),
     );
   });
 });

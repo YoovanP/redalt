@@ -20,6 +20,7 @@ Browser → /api/reddit → official Reddit OAuth API (when configured)
 - Search results re-sort on the client for orderable sorts: Reddit's RSS search endpoints ignore `sort`, so when a mirror serves the response the reader locally re-orders `new` (by date) and `top` (by score) results to match what was asked.
 - Feed requests have a short overall deadline and are aborted when the user changes route or retries. Already-loaded posts stay visible when a refresh fails (inline banner instead of a full-screen error).
 - The gateway coalesces concurrent identical requests into one upstream journey, and every success advertises browser freshness plus `stale-while-revalidate=300` / `stale-if-error=3600`, so the CDN keeps serving (and quietly refreshing) content instead of stampeding into a Reddit block window.
+- On Cloudflare Pages, cacheable GET responses (successful public JSON, including `anon-client` mode) are additionally stored in the `caches.default` edge cache and replayed with `X-RedAlt-Cache: edge-hit`; responses marked `private`/`no-store` (the `refresh-token`, `provided-token`, and `app-only` OAuth modes) and stale fallbacks are never stored at the edge. The OAuth access token itself is persisted only in the Worker-scoped `caches.default` edge cache (not publicly fetchable) under a SHA-256-hashed synthetic URL (`https://redalt-internal.cache/oauth-token/<hash>`), so cold edge nodes share one token exchange without raw client/device ids ever appearing in a URL.
 - Post detail loads comments and the primary post in one request. Media repair is explicit instead of silently fanning out into several extra feed requests. Hovering or focusing a post title / comments link starts the detail request early (a bounded two-request-deep LRU that respects `Save-Data`), so opening a post usually renders from an already-settled request.
 - The gateway prefers the official OAuth API, validates payload shape before returning it, caches successful JSON briefly, and shares one cold OAuth token exchange across concurrent requests.
 - `Retry-After` is carried from Reddit through the gateway to a visible countdown. Failed pagination pauses until the reader deliberately retries it, rather than repeatedly requesting the same cursor.
@@ -55,9 +56,12 @@ Reddit closed self-serve app registration in late 2025, so new developers cannot
 
 ```bash
 REDDIT_ANON_CLIENT_ID=...
-# optional
-REDDIT_ANON_DEVICE_ID=DO_NOT_TRACK_THIS_DEVICE
+# Recommended: one static lowercase UUIDv4 per deployment, kept stable so Reddit
+# sees a consistent device id (do not share it across unrelated deployments).
+REDDIT_ANON_DEVICE_ID=3f6b2a1c-9d4e-4f5a-8b7c-1d2e3f4a5b6c
 ```
+
+The gateway identifies itself with an honest, stable user agent (`web:RedAlt:...`) by default. If you deliberately override `REDDIT_PROXY_USER_AGENT` to mimic an official client, use the versioned Android format, e.g. `Reddit/Version 2024.44.0/Build 2010530/Android 14`.
 
 ### Fallbacks
 
@@ -98,8 +102,8 @@ Open the Vite URL shown in the terminal. `/api/reddit/*` and `/api/status` are h
 The shared gateway core is `api/redditProxy.ts`.
 
 - **Vercel:** `api/reddit.ts` provides the same-origin serverless route; `api/status.ts` exposes safe configuration status.
-- **Cloudflare Pages:** `functions/api/reddit/[[path]].ts` provides the Pages Function; `functions/api/status.ts` exposes safe configuration status.
-- **Render / Node:** `fly-proxy/server.mjs` exposes `/api/reddit/*`, `/api/status`, and `/healthz`; `render.yaml` includes the required secret placeholders.
+- **Cloudflare Pages:** `functions/api/reddit/[[path]].ts` provides the Pages Function; `functions/api/status.ts` exposes safe configuration status. It honors the same optional `CORS_ALLOWED_ORIGINS` comma-separated allowlist as the Node gateway (unset/empty means `*`; matching origins are reflected with `Vary: Origin`, and an edge-cached response never leaks a stored origin reflection to a non-matching origin).
+- **Render / Node:** `fly-proxy/server.mjs` exposes `/api/reddit/*`, `/api/status` (also aliased as `/status`), and `/healthz`; `render.yaml` includes the required secret placeholders. CORS defaults to `Access-Control-Allow-Origin: *`; set `CORS_ALLOWED_ORIGINS` to a comma-separated origin allowlist to reflect matching `Origin` headers instead (with `Vary: Origin`). If the host's network blocks direct egress, Node's built-in environment-proxy support (`NODE_USE_ENV_PROXY=1` with `HTTP_PROXY`/`HTTPS_PROXY`) is an escape hatch — a plain CONNECT proxy, not TLS impersonation.
 
 Set `VITE_REDDIT_API_BASES=/api/reddit` for a frontend and configure the OAuth secrets in the environment of the server that serves that route. There is no required cross-host proxy chain.
 

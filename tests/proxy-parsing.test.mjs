@@ -1743,3 +1743,683 @@ test('maps user discovery to the old.reddit users search page', { concurrency: f
     },
   );
 });
+
+test('sends anonymous device headers on token and API requests and uses public cache control', { concurrency: false }, async () => {
+  const payload = listing(post('anon-headers', { selftext: 'Anon headers fixture' }));
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        return Response.json({ access_token: 'fixture-anon-token', expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        return Response.json(payload);
+      }
+
+      return null;
+    },
+    async (calls) => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(TEST_PATH, {
+        REDDIT_ANON_CLIENT_ID: 'anon-fixture-id',
+        REDDIT_ANON_DEVICE_ID: 'fixture-device-id',
+        REDDIT_PROXY_USER_AGENT: 'RedAltTest/1.0',
+      });
+      const tokenRequest = calls.find(({ url }) => url === 'https://www.reddit.com/api/v1/access_token');
+      const apiRequest = calls.find(({ url }) => url === `https://oauth.reddit.com${TEST_PATH}`);
+
+      assert.equal(response.status, 200);
+      assert.ok(tokenRequest, 'token request was not made');
+      assert.ok(apiRequest, 'API request was not made');
+      assert.equal(tokenRequest.init.headers['X-Reddit-Device-Id'], 'fixture-device-id');
+      assert.equal(tokenRequest.init.headers['Client-Vendor-Id'], 'fixture-device-id');
+      assert.equal(tokenRequest.init.headers['User-Agent'], 'RedAltTest/1.0');
+      assert.equal(apiRequest.init.headers['X-Reddit-Device-Id'], 'fixture-device-id');
+      assert.equal(apiRequest.init.headers['Client-Vendor-Id'], 'fixture-device-id');
+      assert.equal(apiRequest.init.headers['User-Agent'], 'RedAltTest/1.0');
+      assert.ok(String(tokenRequest.init.body).includes('device_id=fixture-device-id'));
+      assert.equal(
+        response.headers.get('cache-control'),
+        'public, max-age=30, s-maxage=120, stale-while-revalidate=300, stale-if-error=3600',
+      );
+    },
+  );
+});
+
+test('keeps user-scoped OAuth responses private across refresh, provided-token, and app-only modes', { concurrency: false }, async () => {
+  const payload = listing(post('private-cache', { selftext: 'Private cache fixture' }));
+  const cases = [
+    {
+      env: { REDDIT_OAUTH_ACCESS_TOKEN: 'fixture-static-token' },
+      token: 'fixture-static-token',
+    },
+    {
+      env: {
+        REDDIT_CLIENT_ID: 'fixture-client-id',
+        REDDIT_CLIENT_SECRET: 'fixture-client-secret',
+        REDDIT_REFRESH_TOKEN: 'fixture-refresh-token',
+      },
+      token: 'fixture-private-token',
+    },
+    {
+      env: {
+        REDDIT_CLIENT_ID: 'fixture-client-id',
+        REDDIT_CLIENT_SECRET: 'fixture-client-secret',
+      },
+      token: 'fixture-private-token',
+    },
+  ];
+
+  for (const { env, token } of cases) {
+    await withFixtureFetch(
+      (url) => {
+        if (url === 'https://www.reddit.com/api/v1/access_token') {
+          return Response.json({ access_token: 'fixture-private-token', expires_in: 3600 });
+        }
+
+        if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+          return Response.json(payload);
+        }
+
+        return null;
+      },
+      async (calls) => {
+        const { handleRedditProxyRequest } = await importFreshProxy();
+        const response = await handleRedditProxyRequest(TEST_PATH, env);
+        const apiRequest = calls.find(({ url }) => url === `https://oauth.reddit.com${TEST_PATH}`);
+
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get('cache-control') ?? '', /^private, max-age=30,/);
+        assert.equal(String(apiRequest.init.headers.Authorization), `Bearer ${token}`);
+      },
+    );
+  }
+});
+
+test('falls back to the default user agent when REDDIT_PROXY_USER_AGENT is blank', { concurrency: false }, async () => {
+  const payload = listing(post('blank-user-agent', { selftext: 'Blank UA fixture' }));
+
+  await withFixtureFetch(
+    (url) => (url === `https://www.reddit.com${TEST_PATH}` ? Response.json(payload) : null),
+    async (calls) => {
+      const { handleRedditProxyRequest, REDDIT_MOBILE_USER_AGENT } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(TEST_PATH, {
+        REDDIT_PROXY_USER_AGENT: '   ',
+        ENABLE_PUBLIC_INSTANCE_FALLBACK: 'false',
+        ENABLE_LEGACY_SCRAPE_FALLBACK: 'false',
+      });
+      const directRequest = calls.find(({ url }) => url === `https://www.reddit.com${TEST_PATH}`);
+
+      assert.equal(response.status, 200);
+      assert.equal(directRequest.init.headers['User-Agent'], REDDIT_MOBILE_USER_AGENT);
+    },
+  );
+});
+
+test('force-refreshes the OAuth token once on a 401 and succeeds on retry', { concurrency: false }, async () => {
+  const payload = listing(post('refresh-on-401', { selftext: 'Refresh on 401 fixture' }));
+  const deletedKeys = [];
+  const savedEntries = [];
+  let tokenRequests = 0;
+  let oauthRequests = 0;
+  const tokenCache = {
+    get: () => null,
+    delete: (key) => {
+      deletedKeys.push(key);
+    },
+    set: (key, entry) => {
+      savedEntries.push({ key, entry });
+    },
+  };
+
+  await withFixtureFetch(
+    (url, init) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: `token-${tokenRequests}`, expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        oauthRequests += 1;
+
+        if (String(init.headers.Authorization) === 'Bearer token-1') {
+          return new Response(JSON.stringify({ message: 'Unauthorized' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+
+        return Response.json(payload);
+      }
+
+      return null;
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(
+        TEST_PATH,
+        { REDDIT_CLIENT_ID: 'fixture-client-id', REDDIT_CLIENT_SECRET: 'fixture-client-secret' },
+        { tokenCache },
+      );
+
+      assert.equal(response.status, 200);
+      assert.equal(tokenRequests, 2);
+      assert.equal(oauthRequests, 2);
+      assert.deepEqual(deletedKeys, ['fixture-client-id:client']);
+      assert.deepEqual(savedEntries.map(({ entry }) => entry.value), ['token-1', 'token-2']);
+      for (const { key, entry } of savedEntries) {
+        assert.equal(key, 'fixture-client-id:client');
+        assert.ok(Number.isFinite(entry.expiresAt) && entry.expiresAt > Date.now());
+      }
+    },
+  );
+});
+
+test('stops after one forced token refresh when oauth keeps returning 401', { concurrency: false }, async () => {
+  let tokenRequests = 0;
+  let oauthRequests = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: `token-${tokenRequests}`, expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        oauthRequests += 1;
+        return new Response(JSON.stringify({ message: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return null;
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(TEST_PATH, {
+        REDDIT_CLIENT_ID: 'fixture-client-id',
+        REDDIT_CLIENT_SECRET: 'fixture-client-secret',
+      });
+
+      assert.equal(oauthRequests, 2);
+      assert.equal(tokenRequests, 2);
+      assert.ok(response.status >= 400);
+    },
+  );
+});
+
+test('does not retry a provided token on 401', { concurrency: false }, async () => {
+  let tokenRequests = 0;
+  let oauthRequests = 0;
+  let cacheCalls = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: 'unexpected', expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        oauthRequests += 1;
+        return new Response(JSON.stringify({ message: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return null;
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(
+        TEST_PATH,
+        { REDDIT_OAUTH_ACCESS_TOKEN: 'fixture-static-token' },
+        {
+          tokenCache: {
+            get: () => {
+              cacheCalls += 1;
+              return null;
+            },
+            set: () => {
+              cacheCalls += 1;
+            },
+            delete: () => {
+              cacheCalls += 1;
+            },
+          },
+        },
+      );
+
+      assert.equal(oauthRequests, 1);
+      assert.equal(tokenRequests, 0);
+      assert.equal(cacheCalls, 0);
+      assert.ok(response.status >= 400);
+    },
+  );
+});
+
+test('reuses a token cache hit without calling the token endpoint', { concurrency: false }, async () => {
+  const payload = listing(post('cache-hit', { selftext: 'Cache hit fixture' }));
+  const getKeys = [];
+  let tokenRequests = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: 'unexpected', expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        return Response.json(payload);
+      }
+
+      return null;
+    },
+    async (calls) => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(
+        TEST_PATH,
+        { REDDIT_CLIENT_ID: 'fixture-client-id', REDDIT_CLIENT_SECRET: 'fixture-client-secret' },
+        {
+          tokenCache: {
+            get: (key) => {
+              getKeys.push(key);
+              return { value: 'cached-token', expiresAt: Date.now() + 60_000 };
+            },
+            set: () => {},
+          },
+        },
+      );
+      const apiRequest = calls.find(({ url }) => url === `https://oauth.reddit.com${TEST_PATH}`);
+
+      assert.equal(response.status, 200);
+      assert.equal(tokenRequests, 0);
+      assert.deepEqual(getKeys, ['fixture-client-id:client']);
+      assert.equal(String(apiRequest.init.headers.Authorization), 'Bearer cached-token');
+    },
+  );
+});
+
+test('ignores failing token cache operations during token acquisition', { concurrency: false }, async () => {
+  const payload = listing(post('cache-failure', { selftext: 'Cache failure fixture' }));
+  let tokenRequests = 0;
+  let cacheAttempts = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: 'fixture-token', expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        return Response.json(payload);
+      }
+
+      return null;
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const failingCache = {
+        async get() {
+          cacheAttempts += 1;
+          throw new Error('cache unavailable');
+        },
+        async set() {
+          cacheAttempts += 1;
+          throw new Error('cache unavailable');
+        },
+        async delete() {
+          cacheAttempts += 1;
+          throw new Error('cache unavailable');
+        },
+      };
+      const response = await handleRedditProxyRequest(
+        TEST_PATH,
+        { REDDIT_CLIENT_ID: 'fixture-client-id', REDDIT_CLIENT_SECRET: 'fixture-client-secret' },
+        { tokenCache: failingCache },
+      );
+
+      assert.equal(response.status, 200);
+      assert.equal(tokenRequests, 1);
+      assert.equal(cacheAttempts, 2);
+    },
+  );
+});
+
+test('uses a distinct token cache key when REDDIT_ANON_DEVICE_ID changes', { concurrency: false }, async () => {
+  const payload = listing(post('anon-device-key', { selftext: 'Anon device key fixture' }));
+  const getKeys = [];
+  let tokenRequests = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: `anon-token-${tokenRequests}`, expires_in: 3600 });
+      }
+
+      if (url.startsWith('https://oauth.reddit.com/r/test/')) {
+        return Response.json(payload);
+      }
+
+      return null;
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const tokenCache = {
+        get: (key) => {
+          getKeys.push(key);
+          return null;
+        },
+        set: () => {},
+      };
+      const first = await handleRedditProxyRequest(
+        '/r/test/hot.json?limit=1',
+        { REDDIT_ANON_CLIENT_ID: 'anon-fixture-id', REDDIT_ANON_DEVICE_ID: 'device-one' },
+        { tokenCache },
+      );
+      const second = await handleRedditProxyRequest(
+        '/r/test/hot.json?limit=2',
+        { REDDIT_ANON_CLIENT_ID: 'anon-fixture-id', REDDIT_ANON_DEVICE_ID: 'device-two' },
+        { tokenCache },
+      );
+
+      assert.equal(first.status, 200);
+      assert.equal(second.status, 200);
+      assert.equal(tokenRequests, 2);
+      assert.deepEqual(getKeys, ['anon-fixture-id:anon:device-one', 'anon-fixture-id:anon:device-two']);
+    },
+  );
+});
+
+test('clears the external token cache when the forced refresh is rejected too', { concurrency: false }, async () => {
+  const deletedKeys = [];
+  let tokenRequests = 0;
+  let oauthRequests = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: `token-${tokenRequests}`, expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        oauthRequests += 1;
+        return new Response(JSON.stringify({ message: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return null;
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(
+        TEST_PATH,
+        { REDDIT_CLIENT_ID: 'fixture-client-id', REDDIT_CLIENT_SECRET: 'fixture-client-secret' },
+        {
+          tokenCache: {
+            get: () => null,
+            set: () => {},
+            delete: (key) => {
+              deletedKeys.push(key);
+            },
+          },
+        },
+      );
+
+      assert.equal(oauthRequests, 2);
+      assert.equal(tokenRequests, 2);
+      assert.ok(response.status >= 400);
+      // One invalidation before the forced exchange, one after the retry that
+      // is rejected as well: the refreshed token must not survive in the cache.
+      assert.deepEqual(deletedKeys, ['fixture-client-id:client', 'fixture-client-id:client']);
+    },
+  );
+});
+
+test('leaves the external token cache untouched when a provided token is rejected', { concurrency: false }, async () => {
+  const deletedKeys = [];
+  let tokenRequests = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: 'unexpected', expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        return new Response(JSON.stringify({ message: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return null;
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(
+        TEST_PATH,
+        { REDDIT_OAUTH_ACCESS_TOKEN: 'fixture-static-token' },
+        {
+          tokenCache: {
+            get: () => null,
+            set: () => {},
+            delete: (key) => {
+              deletedKeys.push(key);
+            },
+          },
+        },
+      );
+
+      assert.equal(tokenRequests, 0);
+      assert.ok(response.status >= 400);
+      assert.deepEqual(deletedKeys, []);
+    },
+  );
+});
+
+test('ignores a token cache entry whose value is implausibly long', { concurrency: false }, async () => {
+  const payload = listing(post('cache-oversized-value', { selftext: 'Oversized cache entry fixture' }));
+  let tokenRequests = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: 'fresh-token', expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        return Response.json(payload);
+      }
+
+      return null;
+    },
+    async (calls) => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(
+        TEST_PATH,
+        { REDDIT_CLIENT_ID: 'fixture-client-id', REDDIT_CLIENT_SECRET: 'fixture-client-secret' },
+        {
+          tokenCache: {
+            get: () => ({ value: 'x'.repeat(4097), expiresAt: Date.now() + 600_000 }),
+            set: () => {},
+          },
+        },
+      );
+      const apiRequest = calls.find(({ url }) => url === `https://oauth.reddit.com${TEST_PATH}`);
+
+      assert.equal(response.status, 200);
+      assert.equal(tokenRequests, 1);
+      assert.equal(String(apiRequest.init.headers.Authorization), 'Bearer fresh-token');
+    },
+  );
+});
+
+test('ignores a token cache entry with an implausibly far-future expiry', { concurrency: false }, async () => {
+  const payload = listing(post('cache-far-future', { selftext: 'Far future cache entry fixture' }));
+  let tokenRequests = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: 'fresh-token', expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        return Response.json(payload);
+      }
+
+      return null;
+    },
+    async (calls) => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(
+        TEST_PATH,
+        { REDDIT_CLIENT_ID: 'fixture-client-id', REDDIT_CLIENT_SECRET: 'fixture-client-secret' },
+        {
+          tokenCache: {
+            get: () => ({ value: 'cached-token', expiresAt: Date.now() + 25 * 60 * 60 * 1000 }),
+            set: () => {},
+          },
+        },
+      );
+      const apiRequest = calls.find(({ url }) => url === `https://oauth.reddit.com${TEST_PATH}`);
+
+      assert.equal(response.status, 200);
+      assert.equal(tokenRequests, 1);
+      assert.equal(String(apiRequest.init.headers.Authorization), 'Bearer fresh-token');
+    },
+  );
+});
+
+test('accepts a token cache entry at the maximum plausible value length and lifetime', { concurrency: false }, async () => {
+  const payload = listing(post('cache-boundary', { selftext: 'Boundary cache entry fixture' }));
+  const boundaryToken = 'b'.repeat(4096);
+  let tokenRequests = 0;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        tokenRequests += 1;
+        return Response.json({ access_token: 'unexpected', expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        return Response.json(payload);
+      }
+
+      return null;
+    },
+    async (calls) => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const response = await handleRedditProxyRequest(
+        TEST_PATH,
+        { REDDIT_CLIENT_ID: 'fixture-client-id', REDDIT_CLIENT_SECRET: 'fixture-client-secret' },
+        {
+          tokenCache: {
+            get: () => ({ value: boundaryToken, expiresAt: Date.now() + (86_400 + 300) * 1000 }),
+            set: () => {},
+          },
+        },
+      );
+      const apiRequest = calls.find(({ url }) => url === `https://oauth.reddit.com${TEST_PATH}`);
+
+      assert.equal(response.status, 200);
+      assert.equal(tokenRequests, 0);
+      assert.equal(String(apiRequest.init.headers.Authorization), `Bearer ${boundaryToken}`);
+    },
+  );
+});
+
+test('adapts Reddit-owned request pacing to X-Ratelimit headers', { concurrency: false }, async () => {
+  const payload = listing(post('pacing', { selftext: 'Pacing fixture' }));
+  const paths = [
+    '/r/pacing/hot.json?limit=1',
+    '/r/pacing/hot.json?limit=2',
+    '/r/pacing/hot.json?limit=3',
+  ];
+  const oauthTimestamps = [];
+
+  await withFixtureFetch(
+    (url) => {
+      const requestIndex = paths.findIndex((path) => url === `https://oauth.reddit.com${path}`);
+
+      if (requestIndex === -1) {
+        return null;
+      }
+
+      oauthTimestamps.push(Date.now());
+      const headers = { 'Content-Type': 'application/json' };
+
+      if (requestIndex === 0) {
+        headers['X-Ratelimit-Remaining'] = '2';
+        headers['X-Ratelimit-Reset'] = '1';
+      } else {
+        headers['X-Ratelimit-Remaining'] = '50';
+        headers['X-Ratelimit-Reset'] = '1';
+      }
+
+      return new Response(JSON.stringify(payload), { status: 200, headers });
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+
+      for (const path of paths) {
+        const response = await handleRedditProxyRequest(path, { REDDIT_OAUTH_ACCESS_TOKEN: 'fixture-static-token' });
+        assert.equal(response.status, 200);
+      }
+    },
+  );
+
+  assert.equal(oauthTimestamps.length, 3);
+  const slowedGap = oauthTimestamps[1] - oauthTimestamps[0];
+  const resetGap = oauthTimestamps[2] - oauthTimestamps[1];
+  assert.ok(slowedGap >= 450, `expected slowed gap >= 450ms, got ${slowedGap}ms`);
+  assert.ok(resetGap >= 250 && resetGap < 450, `expected reset gap in [250, 450), got ${resetGap}ms`);
+});
+
+test('does not slow pacing when X-Ratelimit headers are missing', { concurrency: false }, async () => {
+  const payload = listing(post('pacing-missing', { selftext: 'Pacing missing fixture' }));
+  const paths = ['/r/pacing-missing/hot.json?limit=1', '/r/pacing-missing/hot.json?limit=2'];
+  const oauthTimestamps = [];
+
+  await withFixtureFetch(
+    (url) => {
+      const requestIndex = paths.findIndex((path) => url === `https://oauth.reddit.com${path}`);
+
+      if (requestIndex === -1) {
+        return null;
+      }
+
+      oauthTimestamps.push(Date.now());
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'X-Ratelimit-Reset': '10' },
+      });
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+
+      for (const path of paths) {
+        const response = await handleRedditProxyRequest(path, { REDDIT_OAUTH_ACCESS_TOKEN: 'fixture-static-token' });
+        assert.equal(response.status, 200);
+      }
+    },
+  );
+
+  const gap = oauthTimestamps[1] - oauthTimestamps[0];
+  assert.ok(gap >= 250 && gap < 1000, `expected default ~300ms gap, got ${gap}ms`);
+});

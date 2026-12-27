@@ -2,6 +2,17 @@ export type RedditProxyEnv = Record<string, string | undefined>;
 
 export type OfficialOAuthMode = 'none' | 'provided-token' | 'refresh-token' | 'app-only' | 'anon-client';
 
+export type CachedOfficialTokenEntry = {
+  value: string;
+  expiresAt: number;
+};
+
+export type OfficialTokenCacheAdapter = {
+  get(cacheKey: string): Promise<CachedOfficialTokenEntry | null> | CachedOfficialTokenEntry | null;
+  set(cacheKey: string, entry: CachedOfficialTokenEntry, ttlSeconds: number): Promise<void> | void;
+  delete?(cacheKey: string): Promise<void> | void;
+};
+
 // This surface is intentionally configuration-focused, rather than an upstream
 // liveness probe. It tells an operator whether a deployed gateway has the
 // pieces required for the reliable OAuth path without revealing credentials.
@@ -33,6 +44,7 @@ type RedditProxyOptions = {
   cloudflareProxyBase?: string;
   userAgentFallback?: string;
   enableMirrorFallback?: boolean;
+  tokenCache?: OfficialTokenCacheAdapter;
 };
 
 type PublicInstanceCache = {
@@ -61,6 +73,7 @@ type CachedOfficialAccessToken = {
 type InFlightOfficialAccessToken = {
   cacheKey: string;
   promise: Promise<string | null>;
+  rejectedToken?: string;
 };
 
 type PublicInstanceRequest = {
@@ -76,6 +89,11 @@ const UPSTREAM_HOSTS = ['https://www.reddit.com'];
 const OFFICIAL_REDDIT_API_BASE = 'https://oauth.reddit.com';
 const OFFICIAL_REDDIT_TOKEN_URL = 'https://www.reddit.com/api/v1/access_token';
 const OFFICIAL_TOKEN_TIMEOUT_MS = 2500;
+// Reddit caps an installed_client/access_token lifetime at 86_400s, so a cache
+// entry that claims to outlive that window is corrupt or poisoned. Refusing it
+// keeps a bad writer from pinning a bogus token across every cold isolate.
+const OFFICIAL_TOKEN_CACHE_MAX_VALUE_LENGTH = 4096;
+const OFFICIAL_TOKEN_CACHE_MAX_FUTURE_MS = (86_400 + 300) * 1000;
 const OFFICIAL_REDDIT_REQUEST_TIMEOUT_MS = 4000;
 const DIRECT_REDDIT_REQUEST_TIMEOUT_MS = 2500;
 const PROXY_LISTING_DEADLINE_MS = 10000;
@@ -637,8 +655,34 @@ export function getRedditProxyStatus(
 
 function getOfficialTokenCacheKey(env: RedditProxyEnv | undefined): string {
   const clientId = envValue(env, 'REDDIT_CLIENT_ID') || envValue(env, 'REDDIT_ANON_CLIENT_ID');
+
+  if (getOfficialOAuthMode(env) === 'anon-client') {
+    const deviceId = envValue(env, 'REDDIT_ANON_DEVICE_ID') || 'default';
+    return `${clientId}:anon:${deviceId}`;
+  }
+
   const refreshToken = envValue(env, 'REDDIT_REFRESH_TOKEN');
   return `${clientId}:${refreshToken ? 'refresh' : 'client'}`;
+}
+
+function buildRedditRequestHeaders(
+  mode: OfficialOAuthMode,
+  userAgent: string,
+  anonDeviceId?: string,
+  bearerToken?: string,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'User-Agent': userAgent,
+  };
+  if (mode === 'anon-client' && anonDeviceId) {
+    headers['X-Reddit-Device-Id'] = anonDeviceId;
+    headers['Client-Vendor-Id'] = anonDeviceId;
+  }
+  if (bearerToken) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  }
+  return headers;
 }
 
 async function requestOfficialRedditAccessToken(
@@ -671,16 +715,18 @@ async function requestOfficialRedditAccessToken(
     }
 
     const authorization = btoa(`${clientId}:${clientSecret ?? ''}`);
+    const tokenRequestHeaders = buildRedditRequestHeaders(
+      getOfficialOAuthMode(env),
+      getProxyUserAgent(env, options),
+      envValue(env, 'REDDIT_ANON_DEVICE_ID'),
+    );
+    tokenRequestHeaders.Authorization = `Basic ${authorization}`;
+    tokenRequestHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
     const response = await fetchWithTimeout(
       OFFICIAL_REDDIT_TOKEN_URL,
       {
         method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Basic ${authorization}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': getProxyUserAgent(env, options),
-        },
+        headers: tokenRequestHeaders,
         body: form,
       },
       OFFICIAL_TOKEN_TIMEOUT_MS,
@@ -702,12 +748,22 @@ async function requestOfficialRedditAccessToken(
       ? Math.max(60, Math.min(parsedExpiresIn, 86_400)) * 1000
       : 3_600_000;
 
+    const expiresAt = Date.now() + Math.max(30_000, expiresInMs - 90_000);
+
     cachedOfficialAccessToken = {
       cacheKey,
       value: accessToken,
       // Avoid issuing a request with a token that is about to expire in transit.
-      expiresAt: Date.now() + Math.max(30_000, expiresInMs - 90_000),
+      expiresAt,
     };
+
+    try {
+      const ttlSeconds = Math.max(30, Math.floor((expiresAt - Date.now()) / 1000));
+      await options.tokenCache?.set(cacheKey, { value: accessToken, expiresAt }, ttlSeconds);
+    } catch {
+      // Token caching is an optional optimization; persistence failures must
+      // never break a freshly acquired token.
+    }
 
     return accessToken;
   } catch {
@@ -719,6 +775,7 @@ async function getOfficialRedditAccessToken(
   env: RedditProxyEnv | undefined,
   options: RedditProxyOptions,
   signal?: AbortSignal,
+  rejectedToken?: string,
 ): Promise<string | null> {
   const suppliedToken = envValue(env, 'REDDIT_OAUTH_ACCESS_TOKEN');
 
@@ -737,15 +794,91 @@ async function getOfficialRedditAccessToken(
 
   const cacheKey = getOfficialTokenCacheKey(env);
 
-  if (cachedOfficialAccessToken?.cacheKey === cacheKey && cachedOfficialAccessToken.expiresAt > Date.now()) {
-    return cachedOfficialAccessToken.value;
+  if (!rejectedToken) {
+    if (cachedOfficialAccessToken?.cacheKey === cacheKey && cachedOfficialAccessToken.expiresAt > Date.now()) {
+      return cachedOfficialAccessToken.value;
+    }
+
+    if (options.tokenCache) {
+      try {
+        const entry = await options.tokenCache.get(cacheKey);
+        const now = Date.now();
+
+        if (
+          entry &&
+          typeof entry.value === 'string' &&
+          entry.value.trim() &&
+          entry.value.length <= OFFICIAL_TOKEN_CACHE_MAX_VALUE_LENGTH &&
+          Number.isFinite(entry.expiresAt) &&
+          entry.expiresAt > now &&
+          entry.expiresAt - now <= OFFICIAL_TOKEN_CACHE_MAX_FUTURE_MS
+        ) {
+          cachedOfficialAccessToken = {
+            cacheKey,
+            value: entry.value,
+            expiresAt: entry.expiresAt,
+          };
+          return entry.value;
+        }
+      } catch {
+        // Optional external cache failures fall through to a live exchange.
+      }
+    }
+  } else {
+    if (
+      cachedOfficialAccessToken?.cacheKey === cacheKey &&
+      cachedOfficialAccessToken.value !== rejectedToken &&
+      cachedOfficialAccessToken.expiresAt > Date.now()
+    ) {
+      return cachedOfficialAccessToken.value;
+    }
+
+    if (
+      officialAccessTokenRequest?.cacheKey === cacheKey &&
+      officialAccessTokenRequest.rejectedToken === rejectedToken
+    ) {
+      const accessToken = await officialAccessTokenRequest.promise;
+      return signal?.aborted ? null : accessToken;
+    }
+
+    if (cachedOfficialAccessToken?.cacheKey === cacheKey) {
+      cachedOfficialAccessToken = null;
+    }
+
+    try {
+      await options.tokenCache?.delete?.(cacheKey);
+    } catch {
+      // Invalidation is best effort; the forced exchange below still runs.
+    }
+
+    // Another concurrent 401 refresh may have finished while delete awaited.
+    if (
+      cachedOfficialAccessToken?.cacheKey === cacheKey &&
+      cachedOfficialAccessToken.value !== rejectedToken &&
+      cachedOfficialAccessToken.expiresAt > Date.now()
+    ) {
+      return cachedOfficialAccessToken.value;
+    }
   }
 
-  let request = officialAccessTokenRequest?.cacheKey === cacheKey ? officialAccessTokenRequest.promise : null;
+  if (signal?.aborted) {
+    return null;
+  }
+
+  const existingRequest = officialAccessTokenRequest;
+  const canReuseRequest =
+    existingRequest?.cacheKey === cacheKey &&
+    (!rejectedToken || existingRequest.rejectedToken === rejectedToken);
+
+  let request = canReuseRequest ? existingRequest.promise : null;
 
   if (!request) {
     request = requestOfficialRedditAccessToken(env, options, cacheKey);
-    officialAccessTokenRequest = { cacheKey, promise: request };
+    officialAccessTokenRequest = {
+      cacheKey,
+      promise: request,
+      rejectedToken,
+    };
 
     // Token exchange deliberately has its own timeout, independent from an
     // individual page navigation. That lets concurrent cold requests share a
@@ -771,43 +904,76 @@ async function fetchViaOfficialRedditApi(
     return null;
   }
 
-  const accessToken = await getOfficialRedditAccessToken(env, options, signal);
+  const mode = getOfficialOAuthMode(env);
+  const userAgent = getProxyUserAgent(env, options);
+  const anonDeviceId = envValue(env, 'REDDIT_ANON_DEVICE_ID');
+  const successCacheControl = mode === 'anon-client' ? SUCCESS_CACHE_CONTROL : OAUTH_SUCCESS_CACHE_CONTROL;
+  let accessToken = await getOfficialRedditAccessToken(env, options, signal);
 
   if (!accessToken || signal?.aborted) {
     return null;
   }
 
   try {
-    await paceRedditOwnedRequest(`${OFFICIAL_REDDIT_API_BASE}${upstreamPath}`, signal);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await paceRedditOwnedRequest(`${OFFICIAL_REDDIT_API_BASE}${upstreamPath}`, signal);
 
-    const response = await fetchWithTimeout(
-      `${OFFICIAL_REDDIT_API_BASE}${upstreamPath}`,
-      {
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-          'User-Agent': getProxyUserAgent(env, options),
+      const response = await fetchWithTimeout(
+        `${OFFICIAL_REDDIT_API_BASE}${upstreamPath}`,
+        {
+          headers: buildRedditRequestHeaders(mode, userAgent, anonDeviceId, accessToken),
         },
-      },
-      OFFICIAL_REDDIT_REQUEST_TIMEOUT_MS,
-      signal,
-    );
+        OFFICIAL_REDDIT_REQUEST_TIMEOUT_MS,
+        signal,
+      );
 
-    if (response.status === 429) {
-      return rateLimitedResponse(response);
-    }
+      updateRateLimitPacing(response.headers);
 
-    if (!await hasUsableRedditJsonResponse(response, upstreamPath)) {
-      if (response.status === 401) {
-        cachedOfficialAccessToken = null;
+      if (response.status === 429) {
+        return rateLimitedResponse(response);
       }
 
-      return null;
+      if (response.status === 401 && mode !== 'provided-token' && attempt === 0) {
+        const refreshedToken = await getOfficialRedditAccessToken(env, options, signal, accessToken);
+
+        if (!refreshedToken || refreshedToken === accessToken) {
+          return null;
+        }
+
+        accessToken = refreshedToken;
+
+        if (signal?.aborted) {
+          return null;
+        }
+
+        continue;
+      }
+
+      if (!await hasUsableRedditJsonResponse(response, upstreamPath)) {
+        if (response.status === 401 && mode !== 'provided-token') {
+          if (cachedOfficialAccessToken?.cacheKey === getOfficialTokenCacheKey(env)) {
+            cachedOfficialAccessToken = null;
+          }
+
+          // The forced exchange already wrote the rejected token to the shared
+          // cache. Leaving it there would re-adopt a dead token in every cold
+          // isolate for its whole TTL and burn an upstream request each time.
+          try {
+            await options.tokenCache?.delete?.(getOfficialTokenCacheKey(env));
+          } catch {
+            // Invalidation is best effort; this path still ends without a token.
+          }
+        }
+
+        return null;
+      }
+
+      const normalizedResponse = responseFromUpstream(response, successCacheControl);
+      normalizedResponse.headers.set('X-RedAlt-Source', 'official-oauth');
+      return normalizedResponse;
     }
 
-    const normalizedResponse = responseFromUpstream(response, OAUTH_SUCCESS_CACHE_CONTROL);
-    normalizedResponse.headers.set('X-RedAlt-Source', 'official-oauth');
-    return normalizedResponse;
+    return null;
   } catch {
     return null;
   }
@@ -1297,7 +1463,7 @@ async function fetchViaAllOrigins(
 }
 
 function getProxyUserAgent(env: RedditProxyEnv | undefined, options: RedditProxyOptions): string {
-  return env?.REDDIT_PROXY_USER_AGENT ?? options.userAgentFallback ?? REDDIT_PROXY_USER_AGENT;
+  return envValue(env, 'REDDIT_PROXY_USER_AGENT') || options.userAgentFallback || REDDIT_PROXY_USER_AGENT;
 }
 
 function publicInstanceFallbackEnabled(env: RedditProxyEnv | undefined): boolean {
@@ -1350,6 +1516,30 @@ function legacyScrapeFallbackEnabled(env: RedditProxyEnv | undefined): boolean {
 
 let lastRedditOwnedRequestAt = 0;
 let redditOwnedRequestChain: Promise<void> = Promise.resolve();
+let dynamicMinSpacingMs = REDDIT_OWNED_REQUEST_SPACING_MS;
+
+function updateRateLimitPacing(headers: Headers): void {
+  const remainingRaw = headers.get('X-Ratelimit-Remaining')?.trim();
+  const resetRaw = headers.get('X-Ratelimit-Reset')?.trim();
+
+  if (!remainingRaw || !resetRaw) {
+    return;
+  }
+
+  const remaining = Number(remainingRaw);
+  const resetSec = Number(resetRaw);
+
+  if (!Number.isFinite(remaining) || !Number.isFinite(resetSec) || resetSec <= 0) {
+    return;
+  }
+
+  if (remaining <= 15) {
+    const targetMs = Math.ceil((resetSec * 1000) / Math.max(remaining, 1));
+    dynamicMinSpacingMs = Math.min(Math.max(targetMs, REDDIT_OWNED_REQUEST_SPACING_MS), 5000);
+  } else {
+    dynamicMinSpacingMs = REDDIT_OWNED_REQUEST_SPACING_MS;
+  }
+}
 
 function isRedditOwnedUrl(url: string): boolean {
   try {
@@ -1376,7 +1566,7 @@ async function paceRedditOwnedRequest(url: string, signal?: AbortSignal): Promis
       return;
     }
 
-    const wait = REDDIT_OWNED_REQUEST_SPACING_MS - (Date.now() - lastRedditOwnedRequestAt);
+    const wait = dynamicMinSpacingMs - (Date.now() - lastRedditOwnedRequestAt);
 
     if (wait > 0) {
       await new Promise((resolve) => globalThis.setTimeout(resolve, wait));
