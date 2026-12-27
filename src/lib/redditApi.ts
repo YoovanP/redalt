@@ -1205,12 +1205,11 @@ type FetchFailureStatusMode = 'retrying' | 'failed' | 'silent';
 
 function notifyRetryableFetchFailure(error: RedditApiError, mode: Exclude<FetchFailureStatusMode, 'silent'>): void {
   if (error.status === 429) {
-    const wait = error.retryAfterSeconds ? ` Try again in ${formatRetryAfter(error.retryAfterSeconds)}.` : '';
     notifyApiStatus(
       'warn',
       mode === 'retrying'
-        ? `Reddit rate limit hit. Trying another configured source.${wait}`
-        : `Reddit is rate-limiting requests right now.${wait}`,
+        ? 'Reddit rate limit hit. Trying another configured source.'
+        : 'Reddit is rate-limiting requests right now.',
       error.retryAfterSeconds,
     );
   } else if (error.status === 403 || error.status === 451) {

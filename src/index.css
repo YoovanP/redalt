@@ -389,6 +389,28 @@ button {
 }
 
 /* ── Status & Banner Alerts ── */
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
 .api-status-banner {
   display: flex;
   align-items: center;
@@ -399,52 +421,46 @@ button {
   padding: 0.65rem 1rem;
   margin-bottom: 1rem;
   font-size: 0.88rem;
-  backdrop-filter: blur(12px);
-  animation: slideDown 0.3s var(--transition-normal);
+  background: var(--panel-subtle);
+  color: var(--text);
+  animation: slideDown var(--transition-normal);
 }
 
 .api-status-copy {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
+  align-items: baseline;
+  gap: 0.5rem;
   flex-wrap: wrap;
 }
 
-.api-status-copy strong {
+.api-status-countdown {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
-  color: var(--text);
-  padding: 0.15rem 0.45rem;
-  border-radius: var(--radius-xs);
-  background: rgba(0, 0, 0, 0.25);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .api-status-banner button {
-  border: 1px solid var(--panel-border);
-  background: var(--panel);
-  color: var(--text);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
   border-radius: var(--radius-sm);
   padding: 0.3rem 0.7rem;
   font-size: 0.8rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .api-status-banner button:hover {
-  background: var(--panel-subtle);
-  border-color: var(--text-muted);
+  background: var(--panel);
+  color: var(--text);
 }
 
 .api-status-warn {
-  background: rgba(217, 155, 42, 0.14);
-  border-color: rgba(217, 155, 42, 0.35);
-  color: #fbbf24;
+  border-left: 3px solid rgba(217, 155, 42, 0.75);
 }
 
 .api-status-error {
-  background: rgba(239, 68, 68, 0.14);
-  border-color: rgba(239, 68, 68, 0.35);
-  color: #f87171;
+  border-left: 3px solid rgba(239, 68, 68, 0.75);
 }
 
 .feed-refresh-error {

@@ -192,7 +192,7 @@ function AppLayout() {
         <div className={`api-status-banner api-status-${apiStatus.level}`} role="status" aria-live="polite">
           <div className="api-status-copy">
             <span>{apiStatus.message}</span>
-            {retryCountdown && <strong>Try again in {retryCountdown}</strong>}
+            {retryCountdown && <span className="api-status-countdown">Retry available in {retryCountdown}</span>}
           </div>
           <button type="button" onClick={() => setApiStatus(null)}>
             Dismiss
