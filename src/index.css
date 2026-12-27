@@ -2631,7 +2631,6 @@ article[data-focused='true'] > .post-card {
   font-size: 0.82rem;
 }
 
-
 .shell-main {
   flex: 1;
   min-width: 0;
@@ -2975,8 +2974,8 @@ a.trending-card-stat:hover {
     bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
     width: auto;
     max-width: none;
-    max-height: calc(100vh - 9.25rem - env(safe-area-inset-bottom, 0px));
-    max-height: calc(100dvh - 9.25rem - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100vh - var(--redalt-header-bottom, 4.5rem) - 4.75rem - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - var(--redalt-header-bottom, 4.5rem) - 4.75rem - env(safe-area-inset-bottom, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
   }

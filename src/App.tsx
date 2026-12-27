@@ -174,6 +174,32 @@ function AppLayout() {
     setMobileNavOpen(false);
   }, [location.pathname]);
 
+  useEffect(() => {
+    const updateHeaderOffset = () => {
+      const topbar = document.querySelector<HTMLElement>('.topbar');
+      const bottom = topbar ? topbar.getBoundingClientRect().bottom : 0;
+      const offset = Math.max(12, Math.round(bottom + 8));
+      document.documentElement.style.setProperty('--redalt-header-bottom', `${offset}px`);
+    };
+
+    updateHeaderOffset();
+
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateHeaderOffset) : null;
+    document.querySelectorAll('.topbar, .api-status-banner').forEach((element) => {
+      observer?.observe(element);
+    });
+
+    window.addEventListener('resize', updateHeaderOffset);
+    window.addEventListener('scroll', updateHeaderOffset, { passive: true });
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateHeaderOffset);
+      window.removeEventListener('scroll', updateHeaderOffset);
+    };
+  }, [apiStatus, persistentHeader]);
+
   const onSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextQuery = query.trim();
