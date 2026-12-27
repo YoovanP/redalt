@@ -11,8 +11,7 @@ export type ThemeName =
   | 'ocean'
   | 'grape'
   | 'desert'
-  | 'monochrome'
-  | 'true-black';
+  | 'monochrome';
 
 export type CardMode = 'default' | 'compact' | 'content-only';
 
@@ -77,8 +76,7 @@ function normalizeSettings(input: unknown): UiSettings {
     value.theme === 'ocean' ||
     value.theme === 'grape' ||
     value.theme === 'desert' ||
-    value.theme === 'monochrome' ||
-    value.theme === 'true-black'
+    value.theme === 'monochrome'
       ? value.theme
       : defaultSettings.theme;
 
