@@ -1972,6 +1972,9 @@ article[data-focused='true'] > .post-card {
 .settings-page {
   display: grid;
   gap: 1.5rem;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
 }
 
 .settings-page-header {
@@ -2103,33 +2106,35 @@ article[data-focused='true'] > .post-card {
 
 .settings-field-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 0.85rem;
+  grid-template-columns: 1fr;
+  gap: 0;
 }
 
 .settings-field,
-.settings-switch,
-.settings-page .theme-picker {
+.settings-switch {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.85rem 1.15rem;
-  border-radius: var(--radius-lg);
-  background: var(--panel-subtle);
-  border: 1px solid var(--panel-border);
+  padding: 0.75rem 0.25rem;
+  border-bottom: 1px solid var(--panel-border);
   font-size: 0.9rem;
   font-weight: 650;
 }
 
-.settings-field select,
-.settings-page .theme-picker select {
+.settings-field:last-child,
+.settings-switch:last-child {
+  border-bottom: none;
+}
+
+.settings-field select {
   padding: 0.4rem 0.8rem;
   border-radius: var(--radius-md);
   background: var(--input-bg);
   border: 1px solid var(--input-border);
   color: var(--text);
   font-weight: 600;
+  flex-shrink: 0;
 }
 
 .settings-switch input[type='checkbox'] {
