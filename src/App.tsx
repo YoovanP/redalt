@@ -246,16 +246,14 @@ function AppLayout() {
           />
         </form>
         <div className="topbar-controls">
-          {videoFeedMode && (
-            <label className="media-mode-inline-toggle">
-              <input
-                type="checkbox"
-                checked={videoFeedMode}
-                onChange={(event) => updateSettings({ videoFeedMode: event.target.checked })}
-              />
-              Media feed mode
-            </label>
-          )}
+          <label className="media-mode-inline-toggle">
+            <input
+              type="checkbox"
+              checked={videoFeedMode}
+              onChange={(event) => updateSettings({ videoFeedMode: event.target.checked })}
+            />
+            Media feed mode
+          </label>
           <SubredditSwitcher initialSubreddit={subreddit} />
           <FeedSettings open={settingsOpen} onOpenChange={setSettingsOpen} />
         </div>

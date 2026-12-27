@@ -41,11 +41,19 @@ Interpret creatively and make unexpected choices that feel genuinely designed fo
 
 Remember: Codex is capable of extraordinary creative work. Don't hold back, show what can truly be created when thinking outside the box and committing fully to a distinctive vision.
 
-## Mandatory review agents for UI and app changes
+## Mandatory reviewer bots for UI and app changes
 
-Every frontend/UI change (layout, CSS, components, responsive behavior, navigation, or visual redesign) must be reviewed by independent review subagents before the work is reported as done or pushed:
+Reviewer bots are required on every frontend/UI change (layout, CSS, components, responsive behavior, navigation, search, settings, media feeds, or visual redesign) before the work is reported as done or pushed. Set up and run at least two independent reviewer bots from different model providers (for example a DeepSeek reviewer and a Mistral reviewer via delegate_task). If no reviewer bots are available, stop and tell the user instead of skipping the review.
 
-1. Spawn at least two review subagents from different model providers (for example one DeepSeek and one Mistral reviewer) with the task of reviewing the diff, the affected components/CSS, and the live or local result if available.
-2. Reviewers must check: clipped or overflowing elements, overlap between sidebar/header/panels/content, desktop and mobile breakpoints (including 360px, 900px, and wide desktop), panel/drawer positioning and stacking, scrolling/touch behavior, accessible hit targets, and that no existing feature or route was removed.
-3. Reviewers must report concrete defects with file/line references and reproduction details. Fix every valid finding, re-run the typecheck/build/tests, and ask a reviewer to confirm the fix before committing or pushing.
-4. Never push UI changes without completing this review pass. If no review agents are available, stop and tell the user instead of silently skipping the review.
+Each reviewer bot is read-only and must independently do all of the following:
+
+1. Inspect the full diff and affected components, CSS, and backend code for concrete defects with file/line references and reproduction details.
+2. Build and run the existing checks (`npm run build`, `npm test`) and report the results.
+3. Exercise the real app in a browser (Playwright against local `vite preview` or the live deployment), not just static CSS inspection. Click the actual controls for every affected flow, including at minimum:
+   - desktop and mobile widths (320/360/390, 900, 901, wide desktop), checking clipping, overlap, header/panel/sidebar/drawer stacking, scroll and touch targets;
+   - mobile search: tap the bottom-nav Search item, type a query into the visible search field, submit it, and verify results or an explicit error render (do not count hidden DOM inputs or direct URL navigation);
+   - settings toggles: open the panel from both the topbar and mobile bottom nav, toggle every affected option, and verify the page changes (for example, Media feed mode must produce the media/shorts feed on Trending/Home, subreddit, and user pages, not silently do nothing);
+   - route changes close overlays as expected and no existing feature or route was removed.
+4. Report every finding, including cosmetic and functional issues. Do not return PASS until the reported user symptom and all affected flows have been exercised in a browser and confirmed fixed.
+
+The parent agent must also run functional browser smoke checks for the affected flows before claiming a fix is complete and must state exactly which flows were tested. A passing build, unit tests, or layout-only measurements are not a substitute for end-to-end browser testing of the reported feature.

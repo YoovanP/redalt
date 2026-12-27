@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { addWatchHistory, toggleSavedPost } from '../lib/localLibrary';
 import { RenderMedia } from './media/RenderMedia';
@@ -8,13 +8,16 @@ type ShortsFeedProps = {
   posts: NormalizedPost[];
   hasMore: boolean;
   loadingMore: boolean;
+  loadMoreKey?: string | null;
   onNearEnd: () => void;
 };
 
-export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFeedProps) {
+export function ShortsFeed({ posts, hasMore, loadingMore, loadMoreKey = null, onNearEnd }: ShortsFeedProps) {
   const navigate = useNavigate();
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const nearEndRef = useRef<HTMLDivElement | null>(null);
+  const nearEndRequestKeyRef = useRef<string | null>(null);
   const itemRefs = useRef<Array<HTMLElement | null>>([]);
   const videoRefs = useRef<Map<string, HTMLVideoElement | null>>(new Map());
   const gestureRef = useRef<{
@@ -61,6 +64,67 @@ export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFee
     localStorage.setItem('redalt.shortsShowOverlay', String(showOverlay));
   }, [showOverlay]);
 
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+
+    if (!shell) {
+      return;
+    }
+
+    const updateTopOffset = () => {
+      const top = Math.max(0, Math.round(shell.getBoundingClientRect().top * 10) / 10);
+      shell.style.setProperty('--shorts-top-offset', `${top}px`);
+    };
+
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateTopOffset) : null;
+    const observed = new Set<Element>();
+    const observe = (element: Element | null | undefined) => {
+      if (!element || !observer || observed.has(element)) {
+        return;
+      }
+
+      observer.observe(element);
+      observed.add(element);
+    };
+    const refreshObserved = () => {
+      document.querySelectorAll('.topbar, .api-status-banner').forEach(observe);
+      observe(shell.previousElementSibling);
+    };
+    const scheduleUpdate = () => {
+      updateTopOffset();
+      requestAnimationFrame(updateTopOffset);
+    };
+
+    updateTopOffset();
+    const raf = requestAnimationFrame(updateTopOffset);
+    refreshObserved();
+
+    const appShell = shell.closest('.app-shell') ?? document.body;
+    const mutationObserver =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            refreshObserved();
+            scheduleUpdate();
+          })
+        : null;
+
+    mutationObserver?.observe(appShell, {
+      childList: true,
+      attributes: true,
+      attributeFilter: ['class', 'style'],
+    });
+
+    window.addEventListener('resize', updateTopOffset);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      mutationObserver?.disconnect();
+      observer?.disconnect();
+      window.removeEventListener('resize', updateTopOffset);
+    };
+  }, [posts.length]);
+
   useEffect(() => {
     const activePost = posts[activeIndex];
 
@@ -76,11 +140,20 @@ export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFee
       return;
     }
 
+    const requestKey = `${posts.length}:${loadMoreKey ?? ''}`;
+    const requestNearEnd = () => {
+      if (nearEndRequestKeyRef.current === requestKey) {
+        return;
+      }
+
+      nearEndRequestKeyRef.current = requestKey;
+      onNearEnd();
+    };
     const onScroll = () => {
       const remaining = feed.scrollHeight - (feed.scrollTop + feed.clientHeight);
 
       if (remaining < 820) {
-        onNearEnd();
+        requestNearEnd();
       }
     };
 
@@ -89,7 +162,7 @@ export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFee
     return () => {
       feed.removeEventListener('scroll', onScroll);
     };
-  }, [hasMore, loadingMore, onNearEnd, posts.length]);
+  }, [hasMore, loadingMore, loadMoreKey, onNearEnd, posts.length]);
 
   useEffect(() => {
     const feed = feedRef.current;
@@ -99,11 +172,15 @@ export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFee
       return;
     }
 
+    const requestKey = `${posts.length}:${loadMoreKey ?? ''}`;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting) {
-            onNearEnd();
+            if (nearEndRequestKeyRef.current !== requestKey) {
+              nearEndRequestKeyRef.current = requestKey;
+              onNearEnd();
+            }
             break;
           }
         }
@@ -120,7 +197,7 @@ export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFee
     return () => {
       observer.disconnect();
     };
-  }, [hasMore, loadingMore, onNearEnd, posts.length]);
+  }, [hasMore, loadingMore, loadMoreKey, onNearEnd, posts.length]);
 
   useEffect(() => {
     const feed = feedRef.current;
@@ -327,12 +404,7 @@ export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFee
   };
 
   return (
-    <div
-      ref={feedRef}
-      className="shorts-feed shorts-feed-fullscreen"
-      aria-label="Media feed"
-      tabIndex={0}
-    >
+    <div className="shorts-shell" ref={shellRef}>
       <div className="shorts-controls" role="group" aria-label="Media feed controls">
         <button type="button" className="post-action-button" onClick={() => setShortsMuted((value) => !value)}>
           {shortsMuted ? 'Unmute' : 'Mute'}
@@ -360,6 +432,12 @@ export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFee
         </label>
       </div>
 
+      <div
+        ref={feedRef}
+        className="shorts-feed shorts-feed-fullscreen"
+        aria-label="Media feed"
+        tabIndex={0}
+      >
       {posts.map((post, index) => (
         <article
           key={post.name}
@@ -437,6 +515,7 @@ export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFee
           )}
         </article>
       ))}
+      </div>
 
       {gestureMessage && <div className="shorts-gesture-message">{gestureMessage}</div>}
     </div>

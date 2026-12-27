@@ -46,7 +46,7 @@ export function UserPage() {
       return normalizedPosts;
     }
 
-    return normalizedPosts.filter((post) => isMediaPost(post.media.type));
+    return normalizedPosts.filter((post) => isMediaPost(post.media));
   }, [normalizedPosts, videoFeedMode]);
   const { nearEndRef, triggerIndex } = useNearEndLoadMore({
     after,
@@ -65,11 +65,22 @@ export function UserPage() {
   }
 
   if (visiblePosts.length === 0) {
+    if (!videoFeedMode) {
+      return <StateView kind="empty" message="This user has no visible posts." />;
+    }
+
     return (
-      <StateView
-        kind="empty"
-        message={videoFeedMode ? 'No media posts found for this user.' : 'This user has no visible posts.'}
-      />
+      <section>
+        <StateView kind="empty" message="No media posts found for this user." />
+        {after && (
+          <div>
+            <LoadMoreButton loading={loadingMore} onClick={loadMore}>
+              Load more media
+            </LoadMoreButton>
+            {loadMoreError && <p className="meta">{loadMoreError}</p>}
+          </div>
+        )}
+      </section>
     );
   }
 
@@ -86,6 +97,7 @@ export function UserPage() {
           posts={visiblePosts}
           hasMore={Boolean(after)}
           loadingMore={loadingMore}
+          loadMoreKey={after}
           onNearEnd={loadMore}
         />
       ) : (

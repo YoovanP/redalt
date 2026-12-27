@@ -1213,22 +1213,20 @@ export async function fetchSubredditSuggestions(query: string): Promise<string[]
     return [];
   }
 
-  if (!isCloudflarePagesHost()) {
-    try {
-      const typeahead = await fetchReddit<SubredditTypeaheadResponse>(
-        `/api/search_reddit_names.json?raw_json=1&include_over_18=1&include_unadvertisable=1&query=${encodeURIComponent(cleaned)}`,
-      );
+  try {
+    const typeahead = await fetchReddit<SubredditTypeaheadResponse>(
+      `/api/search_reddit_names.json?raw_json=1&include_over_18=1&include_unadvertisable=1&query=${encodeURIComponent(cleaned)}`,
+    );
 
-      const names = (typeahead.names ?? [])
-        .map((name) => name.trim())
-        .filter(Boolean);
+    const names = (typeahead.names ?? [])
+      .map((name) => name.trim())
+      .filter(Boolean);
 
-      if (names.length > 0) {
-        return names.slice(0, 8);
-      }
-    } catch {
-      // fallback handled below
+    if (names.length > 0) {
+      return names.slice(0, 8);
     }
+  } catch {
+    // fallback handled below
   }
 
   const cleanedLower = cleaned.toLowerCase();
@@ -1275,19 +1273,13 @@ export async function fetchMixedSearchSuggestions(query: string): Promise<MixedS
     return [];
   }
 
-  const blockProneSearchEndpoints = isCloudflarePagesHost();
-
   const [subredditTypeahead, userListing, postListing] = await Promise.allSettled([
-    blockProneSearchEndpoints
-      ? Promise.resolve<SubredditTypeaheadResponse>({ names: [] })
-      : fetchReddit<SubredditTypeaheadResponse>(
-          `/api/search_reddit_names.json?raw_json=1&include_over_18=1&include_unadvertisable=1&query=${encodeURIComponent(cleaned)}`,
-        ),
-    blockProneSearchEndpoints
-      ? Promise.resolve<UserSearchResponse>({ kind: 'Listing', data: { children: [] } })
-      : fetchReddit<UserSearchResponse>(
-          `/users/search.json?raw_json=1&include_over_18=on&limit=5&q=${encodeURIComponent(cleaned)}`,
-        ),
+    fetchReddit<SubredditTypeaheadResponse>(
+      `/api/search_reddit_names.json?raw_json=1&include_over_18=1&include_unadvertisable=1&query=${encodeURIComponent(cleaned)}`,
+    ),
+    fetchReddit<UserSearchResponse>(
+      `/users/search.json?raw_json=1&include_over_18=on&limit=5&q=${encodeURIComponent(cleaned)}`,
+    ),
     fetchReddit<RedditListingResponse>(
       `/search.json?raw_json=1&sort=relevance&type=link&limit=6&q=${encodeURIComponent(cleaned)}`,
     ),
@@ -1407,18 +1399,14 @@ export async function fetchGlobalSearch(
     };
   }
 
-  const blockProneSearchEndpoints = isCloudflarePagesHost();
-
   const [postListing, subredditListing, userListing] = await Promise.allSettled([
     fetchReddit<RedditListingResponse>(`${postSearchPath}&${postQueryParts.join('&')}`),
     fetchReddit<SubredditSearchResponse>(
       `/subreddits/search.json?${[...communityQueryParts, `limit=${subredditLimit}`].join('&')}`,
     ),
-    blockProneSearchEndpoints
-      ? Promise.resolve<UserSearchResponse>({ kind: 'Listing', data: { children: [] } })
-      : fetchReddit<UserSearchResponse>(
-          `/users/search.json?${[...communityQueryParts, `limit=${userLimit}`].join('&')}`,
-        ),
+    fetchReddit<UserSearchResponse>(
+      `/users/search.json?${[...communityQueryParts, `limit=${userLimit}`].join('&')}`,
+    ),
   ]);
 
   const postsSource = postListing.status === 'fulfilled' ? postListing.value : null;

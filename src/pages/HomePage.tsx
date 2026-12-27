@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import { normalizePost } from '../lib/normalizePost';
 import { fetchSubredditListing, type ListingSort, type TopTimeRange } from '../lib/redditApi';
 import { SkeletonLoader } from '../components/SkeletonLoader';
+import { ShortsFeed } from '../components/ShortsFeed';
 import { RenderMedia } from '../components/media/RenderMedia';
+import { isMediaPost } from '../lib/feedUtils';
 import { useUiSettings } from '../lib/uiSettings';
 import { useNearEndLoadMore } from '../lib/usePostListingFeed';
 import { isPostSaved, toggleSavedPost } from '../lib/localLibrary';
@@ -197,11 +199,50 @@ export function HomePage() {
   const [currentSource, setCurrentSource] = useState<'popular' | 'all'>('popular');
 
   const {
-    settings: { loadMoreMode, fallbackMediaSource },
+    settings: { loadMoreMode, videoFeedMode, fallbackMediaSource },
   } = useUiSettings();
 
   useEffect(() => {
+    if (videoFeedMode && filter === 'text') {
+      setFilter('all');
+    }
+  }, [videoFeedMode, filter]);
+
+  useEffect(() => {
     let ignore = false;
+
+    async function fetchTrendingPages(subreddit: 'popular' | 'all') {
+      const maxAttempts = videoFeedMode ? 4 : 1;
+      const collected: NormalizedPost[] = [];
+      let cursor: string | undefined;
+      let nextAfter: string | null = null;
+
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        const result = await fetchSubredditListing(subreddit, {
+          sort,
+          topTimeRange,
+          ...(cursor ? { after: cursor } : {}),
+        });
+        const batch = result.posts.map(normalizePost);
+        collected.push(...batch);
+        nextAfter = result.after;
+
+        if (
+          !videoFeedMode ||
+          batch.some((post) => isMediaPost(post.media)) ||
+          !result.after
+        ) {
+          break;
+        }
+
+        cursor = result.after ?? undefined;
+      }
+
+      return {
+        posts: collected,
+        after: nextAfter,
+      };
+    }
 
     async function loadTrendingPosts() {
       setTrendingLoading(true);
@@ -209,28 +250,28 @@ export function HomePage() {
       setVisibleCount(6);
 
       try {
-        let result = await fetchSubredditListing('popular', { sort, topTimeRange });
+        let result = await fetchTrendingPages('popular');
         if (!ignore) {
           setCurrentSource('popular');
         }
 
         if (result.posts.length === 0) {
-          result = await fetchSubredditListing('all', { sort, topTimeRange });
+          result = await fetchTrendingPages('all');
           if (!ignore) {
             setCurrentSource('all');
           }
         }
 
         if (!ignore) {
-          setTrendingPosts(result.posts.map(normalizePost));
+          setTrendingPosts(result.posts);
           setAfter(result.after);
         }
       } catch {
         try {
-          const result = await fetchSubredditListing('all', { sort, topTimeRange });
+          const result = await fetchTrendingPages('all');
           if (!ignore) {
             setCurrentSource('all');
-            setTrendingPosts(result.posts.map(normalizePost));
+            setTrendingPosts(result.posts);
             setAfter(result.after);
           }
         } catch {
@@ -252,7 +293,7 @@ export function HomePage() {
     return () => {
       ignore = true;
     };
-  }, [sort, topTimeRange, fallbackMediaSource]);
+  }, [sort, topTimeRange, fallbackMediaSource, videoFeedMode]);
 
   const loadMore = async () => {
     if (!after || loadingMore) {
@@ -262,10 +303,58 @@ export function HomePage() {
     setLoadingMore(true);
 
     try {
-      const result = await fetchSubredditListing(currentSource, { sort, topTimeRange, after });
-      setTrendingPosts((prev) => [...prev, ...result.posts.map(normalizePost)]);
-      setAfter(result.after);
-      setVisibleCount((prev) => prev + 6);
+      const maxAttempts = videoFeedMode ? 4 : 1;
+      const collected: NormalizedPost[] = [];
+      let cursor: string | null = after;
+      let nextAfter: string | null = after;
+      let attempts = 0;
+
+      while (cursor && attempts < maxAttempts) {
+        const result = await fetchSubredditListing(currentSource, {
+          sort,
+          topTimeRange,
+          after: cursor,
+        });
+        const batch = result.posts.map(normalizePost);
+        collected.push(...batch);
+        nextAfter = result.after;
+        attempts += 1;
+
+        if (
+          !videoFeedMode ||
+          batch.some((post) => isMediaPost(post.media)) ||
+          !result.after
+        ) {
+          break;
+        }
+
+        cursor = result.after;
+      }
+
+      const existingNames = new Set(trendingPosts.map((post) => post.name));
+      const uniqueCollected = collected.filter((post) => {
+        if (existingNames.has(post.name)) {
+          return false;
+        }
+
+        existingNames.add(post.name);
+        return true;
+      });
+
+      if (uniqueCollected.length > 0) {
+        setTrendingPosts((previous) => {
+          const previousNames = new Set(previous.map((post) => post.name));
+          return [
+            ...previous,
+            ...uniqueCollected.filter((post) => !previousNames.has(post.name)),
+          ];
+        });
+      }
+
+      setAfter(uniqueCollected.length === 0 && nextAfter === after ? null : nextAfter);
+      if (!videoFeedMode) {
+        setVisibleCount((prev) => prev + 6);
+      }
     } catch {
       // Keep existing posts on error
     } finally {
@@ -273,17 +362,23 @@ export function HomePage() {
     }
   };
 
-  const filteredPosts = useMemo(
-    () => trendingPosts.filter((post) => matchesFilter(post, filter)),
-    [trendingPosts, filter],
-  );
+  const filteredPosts = useMemo(() => {
+    const basePosts = videoFeedMode
+      ? trendingPosts.filter((post) => isMediaPost(post.media))
+      : trendingPosts;
+    const effectiveFilter = videoFeedMode && filter === 'text' ? 'all' : filter;
+
+    return basePosts.filter((post) => matchesFilter(post, effectiveFilter));
+  }, [trendingPosts, filter, videoFeedMode]);
 
   const visiblePosts = useMemo(
-    () => filteredPosts.slice(0, visibleCount),
-    [filteredPosts, visibleCount],
+    () => (videoFeedMode ? filteredPosts : filteredPosts.slice(0, visibleCount)),
+    [filteredPosts, videoFeedMode, visibleCount],
   );
 
-  const hasMore = Boolean(after) || visibleCount < filteredPosts.length;
+  const hasMore = videoFeedMode
+    ? Boolean(after)
+    : Boolean(after) || visibleCount < filteredPosts.length;
 
   const handleLoadMore = () => {
     const nextCount = visibleCount + 6;
@@ -297,13 +392,13 @@ export function HomePage() {
   const { nearEndRef, triggerIndex } = useNearEndLoadMore({
     after: hasMore ? 'has-more' : null,
     loadingMore,
-    disabled: loadMoreMode === 'button',
+    disabled: videoFeedMode || loadMoreMode === 'button',
     itemCount: visiblePosts.length,
     loadMore: handleLoadMore,
   });
 
   return (
-    <section className="home-page trending-page">
+    <section className={`home-page trending-page${videoFeedMode ? ' home-media-mode' : ''}`}>
       <header className="trending-header">
         <h2>Trending</h2>
         <div className="trending-toolbar">
@@ -336,7 +431,10 @@ export function HomePage() {
             </select>
           )}
           <div className="trending-filters" role="group" aria-label="Filter by media type">
-            {MEDIA_FILTERS.map((mediaFilter) => (
+            {(videoFeedMode
+              ? MEDIA_FILTERS.filter((mediaFilter) => mediaFilter.value !== 'text')
+              : MEDIA_FILTERS
+            ).map((mediaFilter) => (
               <button
                 key={mediaFilter.value}
                 type="button"
@@ -361,6 +459,40 @@ export function HomePage() {
         </div>
       ) : loadError && trendingPosts.length === 0 ? (
         <p className="trending-empty">Could not load trending posts. Try browsing a community from the sidebar.</p>
+      ) : videoFeedMode ? (
+        visiblePosts.length > 0 ? (
+          <ShortsFeed
+            posts={visiblePosts}
+            hasMore={Boolean(after)}
+            loadingMore={loadingMore}
+            loadMoreKey={after}
+            onNearEnd={loadMore}
+          />
+        ) : (
+          <>
+            <p className="trending-empty">
+              {trendingPosts.some((post) => isMediaPost(post.media))
+                ? 'No loaded media posts match this filter. Try another filter or load more posts.'
+                : 'No media posts found in the loaded pages yet. Load more or try another sort or community.'}
+            </p>
+            <div className="trending-actions">
+              {hasMore && (
+                <button
+                  type="button"
+                  className="home-search-submit"
+                  style={{ margin: 0, padding: '0.5rem 1.5rem', height: 'auto' }}
+                  disabled={loadingMore}
+                  onClick={loadMore}
+                >
+                  {loadingMore ? 'Loading...' : 'Load more media'}
+                </button>
+              )}
+              <Link to="/r/popular" className="home-trending-more" style={{ margin: 0 }}>
+                Browse more popular posts →
+              </Link>
+            </div>
+          </>
+        )
       ) : (
         <>
           {visiblePosts.length > 0 ? (

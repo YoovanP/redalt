@@ -45,7 +45,34 @@ export function usePostListingFeed({
     setPosts([]);
     setAfter(null);
 
-    fetchPage({})
+    const loadInitialPages = async () => {
+      const maxAttempts = videoFeedMode ? 4 : 1;
+      const collected: RedditPostData[] = [];
+      let cursor: string | null = null;
+      let nextAfter: string | null = null;
+      let attempts = 0;
+
+      while (attempts < maxAttempts) {
+        const result = await fetchPage(cursor ? { after: cursor } : {});
+        collected.push(...result.posts);
+        nextAfter = result.after;
+        attempts += 1;
+
+        if (
+          !videoFeedMode ||
+          result.posts.some((post) => isMediaPost(normalizePost(post).media)) ||
+          !result.after
+        ) {
+          break;
+        }
+
+        cursor = result.after;
+      }
+
+      return { posts: collected, after: nextAfter };
+    };
+
+    loadInitialPages()
       .then((result) => {
         if (ignore) {
           return;
@@ -68,7 +95,7 @@ export function usePostListingFeed({
     return () => {
       ignore = true;
     };
-  }, [fetchPage, initialErrorMessage, sourceKey]);
+  }, [fetchPage, initialErrorMessage, sourceKey, videoFeedMode]);
 
   const normalizedPosts = useMemo(() => posts.map(normalizePost), [posts]);
 
@@ -95,7 +122,7 @@ export function usePostListingFeed({
         nextAfter = result.after;
         attempts += 1;
 
-        if (!videoFeedMode || result.posts.some((post) => isMediaPost(normalizePost(post).media.type))) {
+        if (!videoFeedMode || result.posts.some((post) => isMediaPost(normalizePost(post).media))) {
           break;
         }
 

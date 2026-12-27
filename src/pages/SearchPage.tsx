@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { LoadMoreButton } from '../components/LoadMoreButton';
 import { PostCard } from '../components/PostCard';
@@ -60,6 +60,7 @@ export function SearchPage() {
     settings: { cardMode, fallbackMediaSource },
   } = useUiSettings();
 
+  const [queryInput, setQueryInput] = useState(query);
   const [posts, setPosts] = useState<RedditPostData[]>([]);
   const [subreddits, setSubreddits] = useState<SearchSubredditResult[]>([]);
   const [users, setUsers] = useState<SearchUserResult[]>([]);
@@ -71,6 +72,10 @@ export function SearchPage() {
   const [userLimit, setUserLimit] = useState(DEFAULT_USER_LIMIT);
   const prevSearchKeyRef = useRef<string | null>(null);
   const searchKey = `${query}|${sort}|${topTimeRange}|${subredditScope}|${includeNsfw}|${fallbackMediaSource}`;
+
+  useEffect(() => {
+    setQueryInput(query);
+  }, [query]);
 
   useEffect(() => {
     let ignore = false;
@@ -199,24 +204,76 @@ export function SearchPage() {
     setSearchParams(next);
   };
 
+  const onSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const nextQuery = queryInput.trim();
+    const next = new URLSearchParams(searchParams);
+
+    if (nextQuery.length === 0) {
+      next.delete('q');
+    } else {
+      next.set('q', nextQuery);
+    }
+
+    setSearchParams(next);
+  };
+
+  const searchForm = (
+    <form className="home-search-form" role="search" onSubmit={onSearchSubmit}>
+      <input
+        className="home-search-input"
+        type="search"
+        value={queryInput}
+        onChange={(event) => setQueryInput(event.target.value)}
+        placeholder="Search posts, communities, users..."
+        aria-label="Search Reddit content"
+        autoComplete="off"
+      />
+      <button type="submit" className="home-search-submit">
+        Search
+      </button>
+    </form>
+  );
+
   if (loading) {
-    return <StateView kind="loading" message={`Searching for "${query}"...`} />;
+    return (
+      <section className="search-page">
+        {searchForm}
+        <StateView kind="loading" message={`Searching for "${query}"...`} />
+      </section>
+    );
   }
 
   if (error) {
-    return <StateView kind="error" message={error} />;
+    return (
+      <section className="search-page">
+        {searchForm}
+        <StateView kind="error" message={error} />
+      </section>
+    );
   }
 
   if (query.length < 2) {
-    return <StateView kind="empty" message="Type at least 2 characters to search posts, subreddits, and users." />;
+    return (
+      <section className="search-page">
+        {searchForm}
+        <StateView kind="empty" message="Type at least 2 characters to search posts, subreddits, and users." />
+      </section>
+    );
   }
 
   if (!hasResults) {
-    return <StateView kind="empty" message={`No results found for "${query}".`} />;
+    return (
+      <section className="search-page">
+        {searchForm}
+        <StateView kind="empty" message={`No results found for "${query}".`} />
+      </section>
+    );
   }
 
   return (
     <section className="search-page">
+      {searchForm}
       <h2>Search results for "{query}"</h2>
 
       <div className="sort-controls" role="group" aria-label="Search filters">

@@ -110,23 +110,26 @@ function normalizeSettings(input: unknown): UiSettings {
   };
 }
 
-export function UiSettingsProvider({ children }: { children: React.ReactNode }) {
-  const [settings, setSettings] = useState<UiSettings>(defaultSettings);
+function loadInitialSettings(): UiSettings {
+  if (typeof window === 'undefined') {
+    return defaultSettings;
+  }
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
 
-      if (!raw) {
-        return;
-      }
-
-      const parsed = JSON.parse(raw) as unknown;
-      setSettings(normalizeSettings(parsed));
-    } catch {
-      setSettings(defaultSettings);
+    if (!raw) {
+      return defaultSettings;
     }
-  }, []);
+
+    return normalizeSettings(JSON.parse(raw) as unknown);
+  } catch {
+    return defaultSettings;
+  }
+}
+
+export function UiSettingsProvider({ children }: { children: React.ReactNode }) {
+  const [settings, setSettings] = useState<UiSettings>(loadInitialSettings);
 
   useEffect(() => {
     document.body.dataset.theme = settings.theme;

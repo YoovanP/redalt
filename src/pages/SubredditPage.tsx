@@ -101,7 +101,7 @@ export function SubredditPage() {
       return flairFilteredPosts;
     }
 
-    return flairFilteredPosts.filter((post) => isMediaPost(post.media.type));
+    return flairFilteredPosts.filter((post) => isMediaPost(post.media));
   }, [flairFilteredPosts, videoFeedMode]);
 
   const [focusedPostIndex, setFocusedPostIndex] = useState(-1);
@@ -211,11 +211,22 @@ export function SubredditPage() {
   }
 
   if (visiblePosts.length === 0) {
+    if (!videoFeedMode) {
+      return <StateView kind="empty" message="This subreddit has no visible posts." />;
+    }
+
     return (
-      <StateView
-        kind="empty"
-        message={videoFeedMode ? 'No media posts found for this subreddit.' : 'This subreddit has no visible posts.'}
-      />
+      <section>
+        <StateView kind="empty" message="No media posts found for this subreddit." />
+        {after && (
+          <div>
+            <LoadMoreButton loading={loadingMore} onClick={loadMore}>
+              Load more media
+            </LoadMoreButton>
+            {loadMoreError && <p className="meta">{loadMoreError}</p>}
+          </div>
+        )}
+      </section>
     );
   }
 
@@ -244,6 +255,7 @@ export function SubredditPage() {
           posts={visiblePosts}
           hasMore={Boolean(after)}
           loadingMore={loadingMore}
+          loadMoreKey={after}
           onNearEnd={loadMore}
         />
       ) : (
