@@ -101,8 +101,8 @@ Open the Vite URL shown in the terminal. `/api/reddit/*` and `/api/status` are h
 
 The shared gateway core is `api/redditProxy.ts`.
 
-- **Vercel:** `api/reddit.ts` provides the same-origin serverless route; `api/status.ts` exposes safe configuration status.
-- **Cloudflare Pages:** `functions/api/reddit/[[path]].ts` provides the Pages Function; `functions/api/status.ts` exposes safe configuration status. It honors the same optional `CORS_ALLOWED_ORIGINS` comma-separated allowlist as the Node gateway (unset/empty means `*`; matching origins are reflected with `Vary: Origin`, and an edge-cached response never leaks a stored origin reflection to a non-matching origin).
+- **Vercel:** `api/reddit.ts` provides the same-origin serverless route; `api/status.ts` exposes safe configuration status. Both endpoints honor `CORS_ALLOWED_ORIGINS` with the same semantics.
+- **Cloudflare Pages:** `functions/api/reddit/[[path]].ts` provides the Pages Function; `functions/api/status.ts` exposes safe configuration status. Both honor the same optional `CORS_ALLOWED_ORIGINS` comma-separated allowlist as the Node gateway (unset/empty means `*`; matching origins are reflected with `Vary: Origin`, and an edge-cached response never leaks a stored origin reflection to a non-matching origin).
 - **Render / Node:** `fly-proxy/server.mjs` exposes `/api/reddit/*`, `/api/status` (also aliased as `/status`), and `/healthz`; `render.yaml` includes the required secret placeholders. CORS defaults to `Access-Control-Allow-Origin: *`; set `CORS_ALLOWED_ORIGINS` to a comma-separated origin allowlist to reflect matching `Origin` headers instead (with `Vary: Origin`). If the host's network blocks direct egress, Node's built-in environment-proxy support (`NODE_USE_ENV_PROXY=1` with `HTTP_PROXY`/`HTTPS_PROXY`) is an escape hatch — a plain CONNECT proxy, not TLS impersonation.
 
 Set `VITE_REDDIT_API_BASES=/api/reddit` for a frontend and configure the OAuth secrets in the environment of the server that serves that route. There is no required cross-host proxy chain.

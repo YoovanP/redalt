@@ -1332,6 +1332,56 @@ test('serves the last good response stale when every live source fails', { concu
   );
 });
 
+test('serves stale OAuth responses without rewriting a private cache-control to public', { concurrency: false }, async () => {
+  const payload = listing(post('stale-private1', { selftext: 'Private stale fixture' }));
+  let oauthOk = true;
+
+  await withFixtureFetch(
+    (url) => {
+      if (url === 'https://www.reddit.com/api/v1/access_token') {
+        return Response.json({ access_token: 'token-1', expires_in: 3600 });
+      }
+
+      if (url === `https://oauth.reddit.com${TEST_PATH}`) {
+        return oauthOk
+          ? Response.json(payload)
+          : new Response(JSON.stringify({ message: 'blocked' }), {
+              status: 403,
+              headers: { 'Content-Type': 'application/json' },
+            });
+      }
+
+      return null;
+    },
+    async () => {
+      const { handleRedditProxyRequest } = await importFreshProxy();
+      const env = { REDDIT_CLIENT_ID: 'fixture-client-id', REDDIT_CLIENT_SECRET: 'fixture-client-secret' };
+
+      const first = await handleRedditProxyRequest(TEST_PATH, env);
+
+      assert.equal(first.status, 200);
+      assert.match(first.headers.get('cache-control') ?? '', /private/, 'app-only success must be stored under a private policy');
+
+      const realNow = Date.now;
+      globalThis.Date.now = () => realNow() + 11 * 60 * 1000;
+
+      try {
+        oauthOk = false;
+        const second = await handleRedditProxyRequest(TEST_PATH, env);
+
+        assert.equal(second.status, 200, 'stale content should be served over a hard failure');
+        assert.equal(second.headers.get('x-redalt-cache'), 'stale');
+
+        const staleCacheControl = second.headers.get('cache-control') ?? '';
+        assert.match(staleCacheControl, /private/, 'a private stored policy must survive stale replay');
+        assert.doesNotMatch(staleCacheControl, /public/);
+      } finally {
+        globalThis.Date.now = realNow;
+      }
+    },
+  );
+});
+
 test('passes the operator rss2json key through and requests the full item count', { concurrency: false }, async () => {
   const rss2JsonPayload = {
     status: 'ok',

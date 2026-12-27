@@ -235,7 +235,14 @@ function getStaleSuccessResponse(cacheKey: string): Response | null {
 
   const headers = new Headers(cached.headers);
   headers.set('X-RedAlt-Cache', 'stale');
-  headers.set('Cache-Control', 'public, max-age=15, s-maxage=30');
+
+  // Only shorten the cache window for public entries. A response stored under
+  // a private policy (user-scoped OAuth) must never be re-served as publicly
+  // cacheable, so its original Cache-Control is preserved verbatim.
+  if (!/\b(?:private|no-store)\b/i.test(headers.get('Cache-Control') ?? '')) {
+    headers.set('Cache-Control', 'public, max-age=15, s-maxage=30');
+  }
+
   return new Response(cached.body, { status: cached.status, headers });
 }
 

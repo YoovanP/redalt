@@ -5,27 +5,41 @@ type PagesFunctionContext = {
   env?: RedditProxyEnv;
 };
 
-const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept',
-};
-
-function withCors(headers: HeadersInit = {}): Headers {
+// Same allowlist semantics as functions/api/reddit/[[path]].ts and
+// fly-proxy/server.mjs: unset/empty means wildcard; otherwise only matching
+// origins are reflected, with Vary: Origin.
+function withCors(headers: HeadersInit = {}, env?: RedditProxyEnv, origin?: string | null): Headers {
   const merged = new Headers(headers);
+  const allowedOrigins = (env?.CORS_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
 
-  for (const [key, value] of Object.entries(CORS_HEADERS)) {
-    merged.set(key, value);
+  if (allowedOrigins.length === 0) {
+    merged.set('Access-Control-Allow-Origin', '*');
+  } else {
+    merged.set('Vary', 'Origin');
+
+    if (origin && allowedOrigins.includes(origin)) {
+      merged.set('Access-Control-Allow-Origin', origin);
+    } else {
+      merged.delete('Access-Control-Allow-Origin');
+    }
   }
+
+  merged.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  merged.set('Access-Control-Allow-Headers', 'Content-Type, Accept');
 
   return merged;
 }
 
 export function onRequest(context: PagesFunctionContext): Response {
+  const origin = context.request.headers.get('Origin');
+
   if (context.request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
-      headers: withCors(),
+      headers: withCors({}, context.env, origin),
     });
   }
 
@@ -36,7 +50,7 @@ export function onRequest(context: PagesFunctionContext): Response {
         Allow: 'GET, OPTIONS',
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
-      }),
+      }, context.env, origin),
     });
   }
 
@@ -45,6 +59,6 @@ export function onRequest(context: PagesFunctionContext): Response {
     headers: withCors({
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
-    }),
+    }, context.env, origin),
   });
 }

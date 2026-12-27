@@ -2,6 +2,7 @@ import { getRedditProxyStatus, type RedditProxyEnv } from './redditProxy.js';
 
 type VercelRequestLike = {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
 };
 
 type VercelResponseLike = {
@@ -11,15 +12,44 @@ type VercelResponseLike = {
   };
 };
 
-function setCorsHeaders(res: VercelResponseLike): void {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+function requestOrigin(req: VercelRequestLike): string | undefined {
+  const value = req.headers?.origin;
+
+  if (typeof value === 'string') {
+    return value;
+  }
+
+  return Array.isArray(value) ? value[0] : undefined;
+}
+
+// Same allowlist semantics as the Pages Function and the Node gateway:
+// unset/empty means wildcard; otherwise only matching origins are reflected,
+// with Vary: Origin.
+function setCorsHeaders(req: VercelRequestLike, res: VercelResponseLike): void {
+  const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+
+  if (allowedOrigins.length === 0) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  } else {
+    res.setHeader('Vary', 'Origin');
+
+    const origin = requestOrigin(req);
+
+    if (origin && allowedOrigins.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+    }
+  }
+
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
 }
 
 export default function handler(req: VercelRequestLike, res: VercelResponseLike): void {
   const method = (req.method ?? 'GET').toUpperCase();
-  setCorsHeaders(res);
+  setCorsHeaders(req, res);
 
   if (method === 'OPTIONS') {
     res.status(204).send('');
