@@ -24,6 +24,8 @@ const QUICK_SUBREDDITS = [
   'AskReddit',
 ];
 
+export const OPEN_SETTINGS_EVENT = 'redalt-open-settings';
+
 function currentSubreddit(pathname: string): string {
   const match = pathname.match(/^\/r\/([^/]+)/i);
   return match?.[1] ?? '';
@@ -31,6 +33,68 @@ function currentSubreddit(pathname: string): string {
 
 function sidebarLinkClass({ isActive }: { isActive: boolean }): string {
   return isActive ? 'sidebar-link sidebar-link-active' : 'sidebar-link';
+}
+
+function bottomNavClass({ isActive }: { isActive: boolean }): string {
+  return isActive ? 'bottom-nav-item bottom-nav-item-active' : 'bottom-nav-item';
+}
+
+function TrendingIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="3 17 9 11 13 15 21 7" />
+      <polyline points="15 7 21 7 21 13" />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="7" />
+      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+    </svg>
+  );
+}
+
+function BookmarkIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 3h12v18l-6-4-6 4z" />
+    </svg>
+  );
+}
+
+function HistoryIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <polyline points="12 7 12 12 15.5 14" />
+    </svg>
+  );
+}
+
+function SettingsIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <circle cx="9" cy="7" r="2.2" fill="var(--panel)" />
+      <line x1="4" y1="12" x2="20" y2="12" />
+      <circle cx="15" cy="12" r="2.2" fill="var(--panel)" />
+      <line x1="4" y1="17" x2="20" y2="17" />
+      <circle cx="7" cy="17" r="2.2" fill="var(--panel)" />
+    </svg>
+  );
+}
+
+function MenuIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <line x1="4" y1="12" x2="20" y2="12" />
+      <line x1="4" y1="17" x2="20" y2="17" />
+    </svg>
+  );
 }
 
 function SidebarCommunities({ current }: { current: string }) {
@@ -75,6 +139,7 @@ function AppLayout() {
   const subreddit = currentSubreddit(location.pathname);
   const [apiStatus, setApiStatus] = useState<{ level: 'warn' | 'error'; message: string } | null>(null);
   const [query, setQuery] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const {
     settings: { persistentHeader, videoFeedMode },
     updateSettings,
@@ -106,6 +171,10 @@ function AppLayout() {
     };
   }, []);
 
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname]);
+
   const onSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextQuery = query.trim();
@@ -127,6 +196,15 @@ function AppLayout() {
       )}
 
       <header className={`topbar${persistentHeader ? ' topbar-sticky' : ''}`}>
+        <button
+          type="button"
+          className="mobile-menu-button"
+          aria-label={mobileNavOpen ? 'Close navigation' : 'Open navigation'}
+          aria-expanded={mobileNavOpen}
+          onClick={() => setMobileNavOpen((value) => !value)}
+        >
+          <MenuIcon />
+        </button>
         <Link to="/" className="topbar-brand">
           <span className="topbar-logo" aria-hidden="true">
             R
@@ -158,8 +236,19 @@ function AppLayout() {
         </div>
       </header>
 
+      {mobileNavOpen && (
+        <div className="sidebar-backdrop" onClick={() => setMobileNavOpen(false)} aria-hidden="true" />
+      )}
+
       <div className="shell-body">
-        <aside className="sidebar">
+        <aside
+          className={mobileNavOpen ? 'sidebar sidebar-open' : 'sidebar'}
+          onClick={(event) => {
+            if ((event.target as HTMLElement).closest('a')) {
+              setMobileNavOpen(false);
+            }
+          }}
+        >
           <nav className="sidebar-nav" aria-label="Primary">
             <NavLink to="/" end className={sidebarLinkClass}>
               Trending
@@ -191,6 +280,33 @@ function AppLayout() {
           </ErrorBoundary>
         </main>
       </div>
+
+      <nav className="bottom-nav" aria-label="Mobile navigation">
+        <NavLink to="/" end className={bottomNavClass}>
+          <TrendingIcon />
+          <span>Trending</span>
+        </NavLink>
+        <NavLink to="/search" className={bottomNavClass}>
+          <SearchIcon />
+          <span>Search</span>
+        </NavLink>
+        <NavLink to="/saved" className={bottomNavClass}>
+          <BookmarkIcon />
+          <span>Saved</span>
+        </NavLink>
+        <NavLink to="/history" className={bottomNavClass}>
+          <HistoryIcon />
+          <span>History</span>
+        </NavLink>
+        <button
+          type="button"
+          className="bottom-nav-item"
+          onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_EVENT))}
+        >
+          <SettingsIcon />
+          <span>Settings</span>
+        </button>
+      </nav>
     </div>
   );
 }

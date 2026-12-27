@@ -2787,26 +2787,48 @@ a.trending-card-stat:hover {
   color: var(--link);
 }
 
-.trending-card-save {
-  margin-left: auto;
-  border: 1px solid var(--panel-border);
+.trending-card-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.trending-card-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
   background: transparent;
   color: var(--text-muted);
-  border-radius: 999px;
-  padding: 0.25rem 0.7rem;
-  font-size: 0.78rem;
-  font-weight: 600;
+  border-radius: 8px;
   cursor: pointer;
-  white-space: nowrap;
+  padding: 0;
 }
 
-.trending-card-save:hover {
+.trending-card-icon-button:hover {
   color: var(--text);
+  background: var(--input-bg);
 }
 
-.trending-card-save[aria-pressed='true'] {
+.trending-card-icon-button[aria-pressed='true'] {
   color: var(--link);
-  border-color: var(--link);
+}
+
+.trending-card-icon-success {
+  color: var(--link);
+}
+
+.trending-card-actions .trending-card-icon-button:first-of-type {
+  margin-left: auto;
 }
 
 .trending-actions {
@@ -2851,5 +2873,171 @@ a.trending-card-stat:hover {
     display: flex;
     flex-wrap: wrap;
     gap: 0.35rem;
+  }
+}
+
+/* ── Mobile view: bottom nav, drawer, compact topbar ── */
+
+.mobile-menu-button {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel);
+  color: var(--text);
+  border-radius: 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.bottom-nav {
+  display: none;
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .topbar {
+    padding: 0.5rem 0.75rem;
+    gap: 0.75rem;
+  }
+
+  .topbar-search {
+    display: none;
+  }
+
+  .topbar-controls .subreddit-form,
+  .feed-settings-menu .menu-toggle {
+    display: none;
+  }
+
+  .mobile-menu-button {
+    display: inline-flex;
+  }
+
+  .shell-body {
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .sidebar {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(300px, 85vw);
+    background: var(--panel);
+    border-right: 1px solid var(--panel-border);
+    padding: 1rem 0.75rem;
+    overflow-y: auto;
+    z-index: 70;
+    transform: translateX(-105%);
+    transition: transform 0.25s ease;
+  }
+
+  .sidebar-open {
+    transform: translateX(0);
+  }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    z-index: 65;
+  }
+
+  .shell-main {
+    padding-bottom: 4.5rem;
+  }
+
+  .bottom-nav {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    background: var(--panel);
+    border-top: 1px solid var(--panel-border);
+    padding: 0.35rem 0.5rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
+    justify-content: space-around;
+  }
+
+  .bottom-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+    color: var(--text-muted);
+    text-decoration: none;
+    font-size: 0.68rem;
+    font-weight: 600;
+    background: none;
+    border: none;
+    padding: 0.35rem 0.6rem;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .bottom-nav-item-active {
+    color: var(--link);
+  }
+
+  .trending-tabs {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--panel-border);
+    border-radius: 0;
+    padding: 0;
+    gap: 1.25rem;
+    width: 100%;
+  }
+
+  .trending-tab {
+    border-radius: 0;
+    padding: 0.5rem 0.25rem;
+    font-size: 0.95rem;
+    border-bottom: 2px solid transparent;
+  }
+
+  .trending-tab-active {
+    background: transparent;
+    color: var(--link);
+    border-bottom-color: var(--link);
+  }
+
+  .trending-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    width: 100%;
+    padding-bottom: 0.25rem;
+    scrollbar-width: none;
+  }
+
+  .trending-filters::-webkit-scrollbar {
+    display: none;
+  }
+
+  .trending-filter {
+    flex-shrink: 0;
+  }
+
+  .trending-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .trending-card-media {
+    max-height: none;
+  }
+
+  .trending-card-media img,
+  .trending-card-media video {
+    max-height: none;
   }
 }

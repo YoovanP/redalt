@@ -78,15 +78,46 @@ function formatCount(value: number): string {
   return String(value);
 }
 
+function avatarHue(name: string): number {
+  let hash = 0;
+  for (let index = 0; index < name.length; index += 1) {
+    hash = (hash * 31 + name.charCodeAt(index)) % 360;
+  }
+  return hash;
+}
+
 function TrendingCard({ post }: { post: NormalizedPost }) {
   const [saved, setSaved] = useState(() => isPostSaved(post.id));
+  const [shareDone, setShareDone] = useState(false);
   const detailPath = `/r/${post.subreddit}/comments/${post.id}`;
   const hasMedia = post.media.type !== 'text' && post.media.type !== 'link';
   const selfText = post.selfText.trim();
 
+  const onShare = async () => {
+    const shareUrl = `https://www.reddit.com${post.permalink}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: post.title, url: shareUrl });
+      } else {
+        await navigator.clipboard.writeText(shareUrl);
+      }
+      setShareDone(true);
+      window.setTimeout(() => setShareDone(false), 1400);
+    } catch {
+      // Share cancelled or clipboard unavailable.
+    }
+  };
+
   return (
     <article className="trending-card">
       <header className="trending-card-header">
+        <span
+          className="trending-card-avatar"
+          aria-hidden="true"
+          style={{ background: `hsl(${avatarHue(post.subreddit)} 55% 42%)` }}
+        >
+          {post.subreddit.charAt(0).toUpperCase()}
+        </span>
         <Link to={`/r/${post.subreddit}`} className="trending-card-subreddit">
           r/{post.subreddit}
         </Link>
@@ -123,11 +154,30 @@ function TrendingCard({ post }: { post: NormalizedPost }) {
         </Link>
         <button
           type="button"
-          className="trending-card-save"
+          className="trending-card-icon-button"
           aria-pressed={saved}
+          aria-label={saved ? 'Remove from saved posts' : 'Save post'}
+          title={saved ? 'Saved' : 'Save'}
           onClick={() => setSaved(toggleSavedPost(post))}
         >
-          {saved ? '★ Saved' : '☆ Save'}
+          <svg width="17" height="17" viewBox="0 0 24 24" fill={saved ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className={shareDone ? 'trending-card-icon-button trending-card-icon-success' : 'trending-card-icon-button'}
+          aria-label="Share post"
+          title="Share"
+          onClick={onShare}
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="18" cy="5" r="3" />
+            <circle cx="6" cy="12" r="3" />
+            <circle cx="18" cy="19" r="3" />
+            <line x1="8.6" y1="10.5" x2="15.4" y2="6.5" />
+            <line x1="8.6" y1="13.5" x2="15.4" y2="17.5" />
+          </svg>
         </button>
       </footer>
     </article>

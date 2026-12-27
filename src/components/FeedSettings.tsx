@@ -84,6 +84,12 @@ export function FeedSettings() {
     };
   }, [open]);
 
+  useEffect(() => {
+    const onOpenSettings = () => setOpen(true);
+    window.addEventListener('redalt-open-settings', onOpenSettings);
+    return () => window.removeEventListener('redalt-open-settings', onOpenSettings);
+  }, []);
+
   return (
     <section ref={rootRef} className="feed-settings-menu">
       <button
