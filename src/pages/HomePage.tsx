@@ -1,27 +1,23 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { readCustomFeedSubreddits } from '../lib/customFeed';
 import { normalizePost } from '../lib/normalizePost';
 import { fetchSubredditListing } from '../lib/redditApi';
-import { RedditApiError } from '../lib/errors';
 import { SkeletonLoader } from '../components/SkeletonLoader';
-import { LoadMoreRecovery } from '../components/LoadMoreButton';
-import { StateView } from '../components/StateView';
-import { PostHeader } from '../components/post/PostHeader';
-import { PostThumbnail } from '../components/post/PostThumbnail';
+import { RenderMedia } from '../components/media/RenderMedia';
 import { useUiSettings } from '../lib/uiSettings';
 import { useNearEndLoadMore } from '../lib/usePostListingFeed';
 import type { NormalizedPost } from '../types/reddit';
 
 const QUICK_SUBREDDITS = [
-  { name: 'mildlyinfuriating', icon: '⚡' },
-  { name: 'pics', icon: '📸' },
-  { name: 'videos', icon: '🎬' },
-  { name: 'todayilearned', icon: '💡' },
-  { name: 'technology', icon: '💻' },
-  { name: 'worldnews', icon: '🌐' },
-  { name: 'funny', icon: '🎭' },
-  { name: 'AskReddit', icon: '💬' },
+  'mildlyinfuriating',
+  'pics',
+  'videos',
+  'todayilearned',
+  'technology',
+  'worldnews',
+  'funny',
+  'AskReddit',
 ];
 
 function getRecentSubreddits(): string[] {
@@ -33,39 +29,29 @@ export function HomePage() {
   const [query, setQuery] = useState('');
   const [trendingPosts, setTrendingPosts] = useState<NormalizedPost[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(true);
-  const [trendingError, setTrendingError] = useState<string | null>(null);
-  const [trendingRetryVersion, setTrendingRetryVersion] = useState(0);
   const [visibleCount, setVisibleCount] = useState(3);
   const [after, setAfter] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [trendingLoadMoreError, setTrendingLoadMoreError] = useState<string | null>(null);
-  const [trendingLoadMoreRetryAt, setTrendingLoadMoreRetryAt] = useState<number | null>(null);
   const [currentSource, setCurrentSource] = useState<'popular' | 'all'>('popular');
-  const loadMorePausedRef = useRef(false);
 
   const {
-    settings: { loadMoreMode, fallbackMediaSource, redditApiSource },
+    settings: { loadMoreMode, fallbackMediaSource },
   } = useUiSettings();
 
   useEffect(() => {
     let ignore = false;
-    const controller = new AbortController();
 
     async function loadTrendingPosts() {
       setTrendingLoading(true);
-      setTrendingError(null);
-      setTrendingLoadMoreError(null);
-      setTrendingLoadMoreRetryAt(null);
-      loadMorePausedRef.current = false;
 
       try {
-        let result = await fetchSubredditListing('popular', { sort: 'hot', signal: controller.signal });
+        let result = await fetchSubredditListing('popular', { sort: 'hot' });
         if (!ignore) {
           setCurrentSource('popular');
         }
 
         if (result.posts.length === 0) {
-          result = await fetchSubredditListing('all', { sort: 'hot', signal: controller.signal });
+          result = await fetchSubredditListing('all', { sort: 'hot' });
           if (!ignore) {
             setCurrentSource('all');
           }
@@ -75,14 +61,22 @@ export function HomePage() {
           setTrendingPosts(result.posts.map(normalizePost));
           setAfter(result.after);
         }
-      } catch (error) {
-        if (!ignore && !controller.signal.aborted) {
-          // Keep a previously loaded page visible instead of replacing it
-          // with a full-screen error when a refresh fails.
-          setTrendingError(error instanceof Error ? error.message : 'Unable to load trending posts.');
+      } catch {
+        try {
+          const result = await fetchSubredditListing('all', { sort: 'hot' });
+          if (!ignore) {
+            setCurrentSource('all');
+            setTrendingPosts(result.posts.map(normalizePost));
+            setAfter(result.after);
+          }
+        } catch {
+          if (!ignore) {
+            setTrendingPosts([]);
+            setAfter(null);
+          }
         }
       } finally {
-        if (!ignore && !controller.signal.aborted) {
+        if (!ignore) {
           setTrendingLoading(false);
         }
       }
@@ -92,17 +86,14 @@ export function HomePage() {
 
     return () => {
       ignore = true;
-      controller.abort();
     };
-  }, [fallbackMediaSource, redditApiSource, trendingRetryVersion]);
+  }, [fallbackMediaSource]);
 
   const loadMore = async () => {
-    if (!after || loadingMore || loadMorePausedRef.current) {
+    if (!after || loadingMore) {
       return;
     }
 
-    setTrendingLoadMoreError(null);
-    setTrendingLoadMoreRetryAt(null);
     setLoadingMore(true);
 
     try {
@@ -110,40 +101,17 @@ export function HomePage() {
       setTrendingPosts((prev) => [...prev, ...result.posts.map(normalizePost)]);
       setAfter(result.after);
       setVisibleCount((prev) => prev + 6);
-    } catch (error) {
-      // Keep the useful first page visible and let the reader decide when to
-      // retry instead of silently hammering the same pagination cursor.
-      loadMorePausedRef.current = true;
-      setTrendingLoadMoreError(error instanceof Error ? error.message : 'Unable to load more trending posts.');
-      setTrendingLoadMoreRetryAt(
-        error instanceof RedditApiError && error.retryAfterSeconds
-          ? Date.now() + error.retryAfterSeconds * 1000
-          : null,
-      );
+    } catch {
+      // Keep existing posts on error
     } finally {
       setLoadingMore(false);
     }
   };
 
-  const retryLoadMore = () => {
-    if (!after || loadingMore || (trendingLoadMoreRetryAt !== null && trendingLoadMoreRetryAt > Date.now())) {
-      return;
-    }
-
-    loadMorePausedRef.current = false;
-    setTrendingLoadMoreError(null);
-    setTrendingLoadMoreRetryAt(null);
-    void loadMore();
-  };
-
   const handleLoadMore = () => {
     const nextCount = visibleCount + 6;
     if (nextCount > trendingPosts.length && after) {
-      if (trendingLoadMoreError) {
-        retryLoadMore();
-      } else {
-        void loadMore();
-      }
+      loadMore();
     } else {
       setVisibleCount(nextCount);
     }
@@ -152,7 +120,7 @@ export function HomePage() {
   const { nearEndRef, triggerIndex } = useNearEndLoadMore({
     after: (after || visibleCount < trendingPosts.length) ? 'has-more' : null,
     loadingMore,
-    disabled: loadMoreMode === 'button' || Boolean(trendingLoadMoreError),
+    disabled: loadMoreMode === 'button',
     itemCount: Math.min(visibleCount, trendingPosts.length),
     loadMore: handleLoadMore,
   });
@@ -190,10 +158,9 @@ export function HomePage() {
         <article className="home-card">
           <h3>Popular Communities</h3>
           <div className="home-chip-list">
-            {QUICK_SUBREDDITS.map((item) => (
-              <Link key={item.name} to={`/r/${item.name}`} className="home-chip">
-                <span className="home-chip-icon">{item.icon}</span>
-                <span>r/{item.name}</span>
+            {QUICK_SUBREDDITS.map((name) => (
+              <Link key={name} to={`/r/${name}`} className="home-chip">
+                r/{name}
               </Link>
             ))}
           </div>
@@ -229,61 +196,43 @@ export function HomePage() {
 
       <article className="home-card home-trending">
         <h3>Trending on Reddit</h3>
-        {trendingLoading && trendingPosts.length === 0 ? (
+        {trendingLoading ? (
           <div className="home-trending-grid">
             <SkeletonLoader kind="post-card" count={3} />
           </div>
-        ) : trendingError && trendingPosts.length === 0 ? (
-          <StateView
-            kind="error"
-            message="Trending posts are temporarily unavailable."
-            detail={trendingError}
-            actionLabel="Try again"
-            onAction={() => setTrendingRetryVersion((version) => version + 1)}
-            alternateActionLabel="Open popular on Reddit"
-            alternateActionHref="https://www.reddit.com/r/popular/"
-          />
         ) : trendingPosts.length > 0 ? (
           <>
-            {trendingError && (
-              <div className="feed-refresh-error" role="alert">
-                <span>Could not refresh trending posts: {trendingError}</span>
-                <button
-                  type="button"
-                  className="state-action state-action-primary"
-                  onClick={() => setTrendingRetryVersion((version) => version + 1)}
-                >
-                  Try again
-                </button>
-              </div>
-            )}
             <div className="home-trending-grid">
               {trendingPosts.slice(0, visibleCount).map((post, index) => (
-                <article
+                <Link
                   key={post.id}
+                  to={`/r/${post.subreddit}/comments/${post.id}`}
                   className="home-trending-card"
+                  state={{ fallbackPost: post }}
                 >
                   {index === triggerIndex && (after || visibleCount < trendingPosts.length) && (
                     <div ref={nearEndRef} className="near-end-trigger" />
                   )}
                   <div className="home-trending-media">
-                    <PostThumbnail post={post} />
+                    {post.media.type !== 'text' && post.media.type !== 'link' ? (
+                      <RenderMedia post={post} mode="shorts" />
+                    ) : (
+                      <div className="home-trending-placeholder">
+                        <span className="home-trending-placeholder-icon">📄</span>
+                      </div>
+                    )}
                   </div>
                   <div className="home-trending-info">
-                    <PostHeader post={post} headingLevel={4} showSubreddit />
+                    <h4>{post.title}</h4>
+                    <p className="home-trending-meta">
+                      r/{post.subreddit} · {post.score} points
+                    </p>
                   </div>
-                </article>
+                </Link>
               ))}
             </div>
             <div className="home-trending-actions" style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap' }}>
-              {trendingLoadMoreError ? (
-                <LoadMoreRecovery
-                  message={trendingLoadMoreError}
-                  loading={loadingMore}
-                  onRetry={retryLoadMore}
-                  retryAt={trendingLoadMoreRetryAt}
-                />
-              ) : (visibleCount < trendingPosts.length || after) && (
+              {(visibleCount < trendingPosts.length || after) && (
                 <button
                   type="button"
                   className="home-search-submit"

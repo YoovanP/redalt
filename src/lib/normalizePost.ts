@@ -4,60 +4,10 @@ import type {
   RedditImageSource,
   RedditMedia,
   RedditPostData,
-  RedditVideo,
-  ResponsiveImageSource,
 } from '../types/reddit';
 
-const TRUSTED_EMBED_HOSTS = [
-  'youtube.com',
-  'youtube-nocookie.com',
-  'youtu.be',
-  'vimeo.com',
-  'redgifs.com',
-  'reddit.com',
-  'redditmedia.com',
-  'instagram.com',
-  'instagr.am',
-  'tiktok.com',
-  'twitter.com',
-  'x.com',
-  'twitch.tv',
-  'streamable.com',
-  'dailymotion.com',
-  'spotify.com',
-  'soundcloud.com',
-  'loom.com',
-  'imgur.com',
-  'gfycat.com',
-] as const;
-
-function hostMatches(hostname: string, expectedHost: string): boolean {
-  const normalizedHostname = hostname.trim().toLowerCase().replace(/\.+$/g, '');
-  const normalizedExpectedHost = expectedHost.trim().toLowerCase().replace(/^\.+|\.+$/g, '');
-
-  return Boolean(
-    normalizedHostname &&
-      normalizedExpectedHost &&
-      (normalizedHostname === normalizedExpectedHost || normalizedHostname.endsWith(`.${normalizedExpectedHost}`)),
-  );
-}
-
-export function isTrustedEmbedUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-
-    return url.protocol === 'https:' && TRUSTED_EMBED_HOSTS.some((host) => hostMatches(url.hostname, host));
-  } catch {
-    return false;
-  }
-}
-
-function normalizeUrl(url: unknown): string {
-  return typeof url === 'string' ? url.replace(/&amp;/g, '&').trim() : '';
-}
-
-function getPostOutboundUrl(post: RedditPostData): string {
-  return normalizeUrl(post.url_overridden_by_dest) || normalizeUrl(post.url);
+function normalizeUrl(url: string | undefined): string {
+  return (url ?? '').replace(/&amp;/g, '&');
 }
 
 function decodeBasicEntities(value: string): string {
@@ -116,33 +66,12 @@ function fullSizeRedditImageUrl(url: string): string {
   return url;
 }
 
-function buildResponsiveImageSources(values: Array<RedditImageSource | undefined>): ResponsiveImageSource[] {
-  const byWidth = new Map<number, ResponsiveImageSource>();
-
-  for (const value of values) {
-    const url = normalizeUrl(value?.url || value?.u);
-    const width = value?.width ?? value?.x;
-    const height = value?.height ?? value?.y;
-
-    if (!url || !width || width <= 0) continue;
-    byWidth.set(width, { url, width, height });
-  }
-
-  return [...byWidth.values()].sort((left, right) => left.width - right.width);
-}
-
-function getPostResponsiveImageSources(post: RedditPostData): ResponsiveImageSource[] {
-  const image = Array.isArray(post.preview?.images) ? post.preview.images[0] : undefined;
-  return buildResponsiveImageSources([...(image?.resolutions ?? []), image?.source]);
-}
-
-function getBestImage(source: RedditImageSource | undefined, fallbackUrl: string, preferFallback = false): {
+function getBestImage(source: RedditImageSource | undefined, fallbackUrl: string): {
   url: string;
   width?: number;
   height?: number;
 } {
-  const sourceUrl = getSourceUrl(source);
-  const url = fullSizeRedditImageUrl((preferFallback ? fallbackUrl : sourceUrl) || sourceUrl || fallbackUrl);
+  const url = fullSizeRedditImageUrl(getSourceUrl(source) || fallbackUrl);
 
   return {
     url,
@@ -166,7 +95,7 @@ function parseEmbedUrl(html: string | undefined): string | undefined {
 }
 
 function buildGalleryItems(post: RedditPostData): GalleryItem[] {
-  if (!Array.isArray(post.gallery_data?.items) || post.gallery_data.items.length === 0 || !post.media_metadata || typeof post.media_metadata !== 'object') {
+  if (!post.is_gallery || !post.gallery_data?.items || !post.media_metadata) {
     return [];
   }
 
@@ -175,76 +104,28 @@ function buildGalleryItems(post: RedditPostData): GalleryItem[] {
   for (const item of post.gallery_data.items) {
     const media = post.media_metadata?.[item.media_id];
     const source = media?.s;
-    const previews = Array.isArray(media?.p) ? media.p : [];
-    const previewSource = previews[previews.length - 1];
+    const previewSource = media?.p?.[media.p.length - 1];
     const resolvedSource = source?.url || source?.u ? source : previewSource;
     const resolvedUrl = getSourceUrl(resolvedSource);
-    const animatedUrl = fullSizeRedditImageUrl(normalizeUrl(source?.gif));
-    const mp4Url = normalizeUrl(source?.mp4);
-    const dashUrl = normalizeUrl(source?.dashUrl || source?.dash_url || media?.dashUrl || media?.dash_url);
-    const hlsUrl =
-      normalizeUrl(source?.hlsUrl || source?.hls_url || media?.hlsUrl || media?.hls_url) ||
-      deriveHlsUrlFromDash(dashUrl);
-    const width = source?.width ?? source?.x ?? media?.x ?? resolvedSource?.width ?? resolvedSource?.x;
-    const height = source?.height ?? source?.y ?? media?.y ?? resolvedSource?.height ?? resolvedSource?.y;
-    const caption = readString(item.caption) || undefined;
-    const outboundUrl = normalizeUrl(item.outbound_url) || undefined;
-    const mediaKind = readString(media?.e).toLowerCase();
-    const mediaMimeType = readString(media?.m).toLowerCase();
-    const isAnimated = mediaKind === 'animatedimage' || mediaMimeType === 'image/gif';
-    const isVideo =
-      mediaKind === 'redditvideo' ||
-      mediaMimeType.startsWith('video/') ||
-      Boolean(mp4Url || hlsUrl || dashUrl);
-    const videoSourceUrl = mp4Url || hlsUrl;
-    const sources = buildResponsiveImageSources([...previews, resolvedSource]);
 
-    if (videoSourceUrl && (isAnimated || isVideo)) {
-      items.push({
-        id: item.media_id,
-        type: 'video',
-        sourceUrl: videoSourceUrl,
-        hlsUrl: hlsUrl || undefined,
-        dashUrl: dashUrl || undefined,
-        mimeType: mp4Url ? 'video/mp4' : undefined,
-        posterUrl: resolvedUrl || undefined,
-        width,
-        height,
-        isGif: isAnimated,
-        caption,
-        outboundUrl,
-      });
+    if (!resolvedUrl) {
       continue;
     }
 
-    const imageUrl = animatedUrl || resolvedUrl;
-
-    if (imageUrl) {
-      items.push({
-        id: item.media_id,
-        type: 'image',
-        url: imageUrl,
-        mimeType: animatedUrl ? 'image/gif' : mediaMimeType || undefined,
-        width,
-        height,
-        ...(sources.length > 0 ? { sources } : {}),
-        caption,
-        outboundUrl,
-      });
-    }
+    items.push({
+      id: item.media_id,
+      url: resolvedUrl,
+      mimeType: media?.m,
+      width: resolvedSource?.width ?? resolvedSource?.x,
+      height: resolvedSource?.height ?? resolvedSource?.y,
+    });
   }
 
   return items;
 }
 
-function deriveHlsUrlFromDash(dashUrl: string): string {
-  return /DASHPlaylist\.mpd/i.test(dashUrl)
-    ? dashUrl.replace(/DASHPlaylist\.mpd/i, 'HLSPlaylist.m3u8')
-    : '';
-}
-
 function deriveRedditVideoFromUrl(post: RedditPostData) {
-  const outboundUrl = getPostOutboundUrl(post);
+  const outboundUrl = normalizeUrl(post.url_overridden_by_dest ?? post.url);
 
   if (!outboundUrl) {
     return null;
@@ -255,7 +136,7 @@ function deriveRedditVideoFromUrl(post: RedditPostData) {
     const hostname = parsed.hostname.toLowerCase();
     const vRedditId = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
     const redditVideoId = parsed.pathname.match(/^\/video\/([^/?#]+)/i)?.[1] ?? '';
-    const videoId = hostname === 'v.redd.it' ? vRedditId : hostMatches(hostname, 'reddit.com') ? redditVideoId : '';
+    const videoId = hostname === 'v.redd.it' ? vRedditId : hostname.endsWith('reddit.com') ? redditVideoId : '';
 
     if (!videoId) {
       return null;
@@ -269,7 +150,6 @@ function deriveRedditVideoFromUrl(post: RedditPostData) {
       sourceUrl: hlsUrl,
       hlsUrl,
       dashUrl: `https://v.redd.it/${videoId}/DASHPlaylist.mpd`,
-      posterUrl: getThumbnailUrl(post) || undefined,
       width: previewSource?.width ?? previewSource?.x,
       height: previewSource?.height ?? previewSource?.y,
       isGif: false,
@@ -292,127 +172,38 @@ function shouldPreferHlsSource(fallbackUrl: string | undefined, hlsUrl: string |
   return pathname.includes('/vid/') && !/\.(?:mp4|webm|mov|m4v)(?:$|\?)/i.test(pathname);
 }
 
-function getVideoMimeType(url: string): string | undefined {
-  const pathname = getUrlPathname(url);
-
-  if (/\.webm$/i.test(pathname)) {
-    return 'video/webm';
-  }
-
-  if (/\.ogv$/i.test(pathname)) {
-    return 'video/ogg';
-  }
-
-  if (/\.mov$/i.test(pathname)) {
-    return 'video/quicktime';
-  }
-
-  if (/\.(?:mp4|m4v|gifv)$/i.test(pathname)) {
-    return 'video/mp4';
-  }
-
-  return undefined;
-}
-
-function isLikelyVideoUrl(url: string): boolean {
-  return /\.(?:mp4|webm|mov|m4v|ogv|gifv|m3u8)$/i.test(getUrlPathname(url));
-}
-
-function normalizeRedditVideo(video: RedditVideo | undefined, posterUrl?: string) {
-  if (!video) {
-    return null;
-  }
-
-  const fallbackUrl = normalizeUrl(video.fallback_url);
-  const hlsUrl = normalizeUrl(video.hls_url);
+function getVideoMedia(post: RedditPostData, includePreviewMp4 = true) {
+  const media: RedditMedia | null | undefined = post.secure_media ?? post.media;
+  const redditVideo = media?.reddit_video;
+  const fallbackUrl = normalizeUrl(redditVideo?.fallback_url);
+  const hlsUrl = normalizeUrl(redditVideo?.hls_url);
   const preferredSourceUrl = shouldPreferHlsSource(fallbackUrl, hlsUrl) ? hlsUrl : fallbackUrl || hlsUrl;
 
-  if (!preferredSourceUrl) {
-    return null;
+  if (preferredSourceUrl || hlsUrl) {
+    return {
+      type: 'video' as const,
+      sourceUrl: preferredSourceUrl || hlsUrl,
+      hlsUrl,
+      dashUrl: normalizeUrl(redditVideo?.dash_url),
+      width: redditVideo?.width,
+      height: redditVideo?.height,
+      isGif: redditVideo?.is_gif,
+    };
   }
-
-  return {
-    type: 'video' as const,
-    sourceUrl: preferredSourceUrl,
-    hlsUrl: hlsUrl || undefined,
-    dashUrl: normalizeUrl(video.dash_url) || undefined,
-    mimeType: hlsUrl === preferredSourceUrl ? undefined : getVideoMimeType(preferredSourceUrl),
-    posterUrl: posterUrl || undefined,
-    width: video.width,
-    height: video.height,
-    isGif: video.is_gif,
-  };
-}
-
-function getDirectVideoMedia(post: RedditPostData) {
-  const outboundUrl = getPostOutboundUrl(post);
-
-  if (!outboundUrl || !isLikelyVideoUrl(outboundUrl)) {
-    return null;
-  }
-
-  const sourceUrl = /\.gifv(?:[?#]|$)/i.test(outboundUrl)
-    ? outboundUrl.replace(/\.gifv(?=[?#]|$)/i, '.mp4')
-    : outboundUrl;
-  const hlsUrl = /\.m3u8(?:[?#]|$)/i.test(sourceUrl) ? sourceUrl : undefined;
-  const previewSource = getPreviewImage(post);
-
-  return {
-    type: 'video' as const,
-    sourceUrl,
-    hlsUrl,
-    mimeType: hlsUrl ? undefined : getVideoMimeType(sourceUrl),
-    posterUrl: getThumbnailUrl(post) || undefined,
-    width: previewSource?.width ?? previewSource?.x,
-    height: previewSource?.height ?? previewSource?.y,
-    isGif: /\.gifv(?:[?#]|$)/i.test(outboundUrl),
-  };
-}
-
-function getVideoMedia(post: RedditPostData, includePreviewMp4 = true) {
-  const posterUrl = getThumbnailUrl(post);
-  const normalizedRedditVideo =
-    normalizeRedditVideo(post.secure_media?.reddit_video, posterUrl) ??
-    normalizeRedditVideo(post.media?.reddit_video, posterUrl);
-
-  if (normalizedRedditVideo) {
-    return normalizedRedditVideo;
-  }
-
   const derivedVideo = deriveRedditVideoFromUrl(post);
 
   if (derivedVideo) {
     return derivedVideo;
   }
 
-  const directVideo = getDirectVideoMedia(post);
+  const previewMp4 = includePreviewMp4 ? post.preview?.images?.[0]?.variants?.mp4?.source : undefined;
 
-  if (directVideo) {
-    return directVideo;
-  }
-
-  if (!includePreviewMp4) {
-    return null;
-  }
-
-  const redditVideoPreview = normalizeRedditVideo(post.preview?.reddit_video_preview, posterUrl);
-
-  if (redditVideoPreview) {
-    return redditVideoPreview;
-  }
-
-  const previewImage = Array.isArray(post.preview?.images) ? post.preview.images[0] : undefined;
-  const previewMp4 = previewImage?.variants?.mp4?.source;
-  const previewMp4Url = normalizeUrl(previewMp4?.url || previewMp4?.u);
-
-  if (previewMp4Url) {
+  if (previewMp4?.url) {
     return {
       type: 'video' as const,
-      sourceUrl: previewMp4Url,
-      mimeType: 'video/mp4',
-      posterUrl: getThumbnailUrl(post) || undefined,
-      width: previewMp4?.width,
-      height: previewMp4?.height,
+      sourceUrl: normalizeUrl(previewMp4.url),
+      width: previewMp4.width,
+      height: previewMp4.height,
       isGif: true,
     };
   }
@@ -426,8 +217,8 @@ function isLikelyImageUrl(url: string): boolean {
 
   return (
     /\.(png|jpe?g|webp|gif|avif)$/i.test(pathname) ||
-    ((hostname === 'i.redd.it' || hostname === 'preview.redd.it' || hostMatches(hostname, 'redditmedia.com')) &&
-      !isLikelyVideoUrl(url))
+    ((hostname === 'i.redd.it' || hostname === 'preview.redd.it' || hostname.endsWith('redditmedia.com')) &&
+      !pathname.endsWith('.mp4'))
   );
 }
 
@@ -442,7 +233,7 @@ function isLikelyThumbnailUrl(url: string | undefined): url is string {
 }
 
 function getPreviewImage(post: RedditPostData): RedditImageSource | undefined {
-  return Array.isArray(post.preview?.images) ? post.preview.images[0]?.source : undefined;
+  return post.preview?.images?.[0]?.source;
 }
 
 function getThumbnailUrl(post: RedditPostData): string {
@@ -464,9 +255,9 @@ function isRedditMediaHost(hostname: string): boolean {
     hostname === 'i.redd.it' ||
     hostname === 'preview.redd.it' ||
     hostname === 'v.redd.it' ||
-    hostMatches(hostname, 'redd.it') ||
-    hostMatches(hostname, 'redditmedia.com') ||
-    hostMatches(hostname, 'reddit.com')
+    hostname.endsWith('.redd.it') ||
+    hostname.endsWith('redditmedia.com') ||
+    hostname.endsWith('reddit.com')
   );
 }
 
@@ -484,12 +275,12 @@ function buildYouTubeEmbed(url: string): string | undefined {
     const hostname = parsed.hostname.toLowerCase();
     let id = '';
 
-    if (hostMatches(hostname, 'youtu.be')) {
+    if (hostname.includes('youtu.be')) {
       id = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
-    } else if (hostMatches(hostname, 'youtube.com') || hostMatches(hostname, 'youtube-nocookie.com')) {
+    } else if (hostname.includes('youtube.com')) {
       id =
         parsed.searchParams.get('v') ??
-        parsed.pathname.match(/\/(?:embed|shorts|live)\/([^/?]+)/i)?.[1] ??
+        parsed.pathname.match(/\/(?:embed|shorts)\/([^/?]+)/i)?.[1] ??
         '';
     }
 
@@ -503,7 +294,7 @@ function buildVimeoEmbed(url: string): string | undefined {
   try {
     const parsed = new URL(url);
 
-    if (!hostMatches(parsed.hostname, 'vimeo.com')) {
+    if (!parsed.hostname.toLowerCase().includes('vimeo.com')) {
       return undefined;
     }
 
@@ -518,16 +309,14 @@ function buildRedgifsEmbed(url: string): string | undefined {
   try {
     const parsed = new URL(url);
 
-    if (!hostMatches(parsed.hostname, 'redgifs.com')) {
+    if (!parsed.hostname.toLowerCase().includes('redgifs.com')) {
       return undefined;
     }
 
     const pathParts = parsed.pathname.split('/').filter(Boolean);
-    const matchedId =
+    const id =
       parsed.pathname.match(/\/(?:watch|ifr|gifs\/detail)\/([^/?#]+)/i)?.[1] ??
-      '';
-    const singleSlug = pathParts.length === 1 && !/\.[a-z0-9]+$/i.test(pathParts[0]) ? pathParts[0] : '';
-    const id = matchedId || singleSlug;
+      (pathParts.length === 1 ? pathParts[0] : '');
 
     return id ? `https://www.redgifs.com/ifr/${encodeURIComponent(id)}` : undefined;
   } catch {
@@ -539,7 +328,7 @@ function buildTikTokEmbed(url: string): string | undefined {
   try {
     const parsed = new URL(url);
 
-    if (!hostMatches(parsed.hostname, 'tiktok.com')) {
+    if (!parsed.hostname.toLowerCase().includes('tiktok.com')) {
       return undefined;
     }
 
@@ -559,7 +348,7 @@ function buildInstagramEmbed(url: string): string | undefined {
     const parsed = new URL(url);
     const hostname = parsed.hostname.toLowerCase();
 
-    if (!hostMatches(hostname, 'instagram.com') && !hostMatches(hostname, 'instagr.am')) {
+    if (!hostname.includes('instagram.com') && !hostname.includes('instagr.am')) {
       return undefined;
     }
 
@@ -580,7 +369,7 @@ function buildTwitterEmbed(url: string): string | undefined {
     const parsed = new URL(url);
     const hostname = parsed.hostname.toLowerCase();
 
-    if (!hostMatches(hostname, 'twitter.com') && !hostMatches(hostname, 'x.com')) {
+    if (!hostname.includes('twitter.com') && hostname !== 'x.com' && !hostname.endsWith('.x.com')) {
       return undefined;
     }
 
@@ -595,7 +384,7 @@ function buildStreamableEmbed(url: string): string | undefined {
   try {
     const parsed = new URL(url);
 
-    if (!hostMatches(parsed.hostname, 'streamable.com')) {
+    if (!parsed.hostname.toLowerCase().includes('streamable.com')) {
       return undefined;
     }
 
@@ -612,9 +401,9 @@ function buildDailymotionEmbed(url: string): string | undefined {
     const hostname = parsed.hostname.toLowerCase();
     let id = '';
 
-    if (hostMatches(hostname, 'dai.ly')) {
+    if (hostname === 'dai.ly') {
       id = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
-    } else if (hostMatches(hostname, 'dailymotion.com')) {
+    } else if (hostname.includes('dailymotion.com')) {
       id = parsed.pathname.match(/\/(?:video|embed\/video)\/([^/?#]+)/i)?.[1] ?? '';
     }
 
@@ -628,7 +417,7 @@ function buildSpotifyEmbed(url: string): string | undefined {
   try {
     const parsed = new URL(url);
 
-    if (!hostMatches(parsed.hostname, 'spotify.com')) {
+    if (!parsed.hostname.toLowerCase().includes('spotify.com')) {
       return undefined;
     }
 
@@ -650,7 +439,7 @@ function buildSoundCloudEmbed(url: string): string | undefined {
     const parsed = new URL(url);
     const hostname = parsed.hostname.toLowerCase();
 
-    if (!hostMatches(hostname, 'soundcloud.com') && !hostMatches(hostname, 'sndcdn.com')) {
+    if (!hostname.includes('soundcloud.com') && !hostname.includes('sndcdn.com')) {
       return undefined;
     }
 
@@ -664,7 +453,7 @@ function buildLoomEmbed(url: string): string | undefined {
   try {
     const parsed = new URL(url);
 
-    if (!hostMatches(parsed.hostname, 'loom.com')) {
+    if (!parsed.hostname.toLowerCase().includes('loom.com')) {
       return undefined;
     }
 
@@ -679,7 +468,7 @@ function buildImgurEmbed(url: string): string | undefined {
   try {
     const parsed = new URL(url);
 
-    if (!hostMatches(parsed.hostname, 'imgur.com')) {
+    if (!parsed.hostname.toLowerCase().includes('imgur.com')) {
       return undefined;
     }
 
@@ -694,7 +483,7 @@ function buildGfycatEmbed(url: string): string | undefined {
   try {
     const parsed = new URL(url);
 
-    if (!hostMatches(parsed.hostname, 'gfycat.com')) {
+    if (!parsed.hostname.toLowerCase().includes('gfycat.com')) {
       return undefined;
     }
 
@@ -716,7 +505,7 @@ function buildTwitchEmbed(url: string): string | undefined {
       return clipSlug ? `https://clips.twitch.tv/embed?clip=${clipSlug}&parent=${parent}` : undefined;
     }
 
-    if (!hostMatches(hostname, 'twitch.tv')) {
+    if (!hostname.includes('twitch.tv')) {
       return undefined;
     }
 
@@ -772,68 +561,64 @@ function inferProviderName(url: string | undefined): string | undefined {
     return undefined;
   }
 
-  if (
-    hostMatches(hostname, 'youtube.com') ||
-    hostMatches(hostname, 'youtube-nocookie.com') ||
-    hostMatches(hostname, 'youtu.be')
-  ) {
+  if (hostname.includes('youtube') || hostname.includes('youtu.be')) {
     return 'YouTube';
   }
 
-  if (hostMatches(hostname, 'vimeo.com')) {
+  if (hostname.includes('vimeo')) {
     return 'Vimeo';
   }
 
-  if (hostMatches(hostname, 'redgifs.com')) {
+  if (hostname.includes('redgifs')) {
     return 'Redgifs';
   }
 
-  if (hostMatches(hostname, 'tiktok.com')) {
+  if (hostname.includes('tiktok')) {
     return 'TikTok';
   }
 
-  if (hostMatches(hostname, 'instagram.com') || hostMatches(hostname, 'instagr.am')) {
+  if (hostname.includes('instagram') || hostname.includes('instagr.am')) {
     return 'Instagram';
   }
 
-  if (hostMatches(hostname, 'twitter.com') || hostMatches(hostname, 'x.com')) {
+  if (hostname.includes('twitter.com') || hostname === 'x.com' || hostname.endsWith('.x.com')) {
     return 'X';
   }
 
-  if (hostMatches(hostname, 'twitch.tv')) {
+  if (hostname.includes('twitch.tv')) {
     return 'Twitch';
   }
 
-  if (hostMatches(hostname, 'streamable.com')) {
+  if (hostname.includes('streamable')) {
     return 'Streamable';
   }
 
-  if (hostMatches(hostname, 'dailymotion.com') || hostMatches(hostname, 'dai.ly')) {
+  if (hostname.includes('dailymotion') || hostname === 'dai.ly') {
     return 'Dailymotion';
   }
 
-  if (hostMatches(hostname, 'spotify.com')) {
+  if (hostname.includes('spotify')) {
     return 'Spotify';
   }
 
-  if (hostMatches(hostname, 'soundcloud.com')) {
+  if (hostname.includes('soundcloud')) {
     return 'SoundCloud';
   }
 
-  if (hostMatches(hostname, 'loom.com')) {
+  if (hostname.includes('loom.com')) {
     return 'Loom';
   }
 
-  if (hostMatches(hostname, 'imgur.com')) {
+  if (hostname.includes('imgur.com')) {
     return 'Imgur';
   }
 
-  if (hostMatches(hostname, 'gfycat.com')) {
+  if (hostname.includes('gfycat.com')) {
     return 'Gfycat';
   }
 
   const stripped = hostname.replace(/^www\./, '');
-  const [first] = stripped.split('.');
+    const [first] = stripped.split('.');
   return first ? `${first.charAt(0).toUpperCase()}${first.slice(1)}` : undefined;
 }
 
@@ -875,9 +660,9 @@ function shouldPreferKnownEmbedUrl(parsedEmbedUrl: string | undefined, outboundU
   const outboundHost = getUrlHostname(outboundUrl);
 
   return Boolean(
-      parsedHost &&
+    parsedHost &&
       outboundHost &&
-      (hostMatches(parsedHost, 'redditmedia.com') || hostMatches(parsedHost, 'reddit.com')) &&
+      (parsedHost.endsWith('redditmedia.com') || parsedHost.endsWith('reddit.com')) &&
       !isRedditMediaHost(outboundHost),
   );
 }
@@ -897,8 +682,8 @@ function stripSubmissionBoilerplate(value: string): string {
     .join('\n\n');
 }
 
-function normalizeAuthor(value: unknown): string {
-  return (typeof value === 'string' ? value : '').trim().replace(/^\/?u\//i, '') || '[unknown]';
+function normalizeAuthor(value: string): string {
+  return value.trim().replace(/^\/?u\//i, '') || '[unknown]';
 }
 
 function getPostEmbedContent(post: RedditPostData, oembedHtml: string | undefined): {
@@ -923,29 +708,11 @@ function getPostEmbedContent(post: RedditPostData, oembedHtml: string | undefine
   };
 }
 
-function getMergedOembed(post: RedditPostData): RedditMedia['oembed'] | undefined {
-  const secureOembed = post.secure_media?.oembed;
-  const mediaOembed = post.media?.oembed;
-
-  if (!secureOembed && !mediaOembed) {
-    return undefined;
-  }
-
-  return {
-    ...mediaOembed,
-    ...secureOembed,
-    provider_name: secureOembed?.provider_name || mediaOembed?.provider_name,
-    thumbnail_url: secureOembed?.thumbnail_url || mediaOembed?.thumbnail_url,
-    html: secureOembed?.html || mediaOembed?.html,
-    width: secureOembed?.width ?? mediaOembed?.width,
-    height: secureOembed?.height ?? mediaOembed?.height,
-  };
-}
-
 function getExternalMedia(post: RedditPostData) {
-  const oembed = getMergedOembed(post);
-  const outboundUrl = getPostOutboundUrl(post);
-  const domain = getUrlHostname(outboundUrl) || (typeof post.domain === 'string' ? post.domain.toLowerCase() : '');
+  const media: RedditMedia | null | undefined = post.secure_media ?? post.media;
+  const oembed = media?.oembed;
+  const outboundUrl = normalizeUrl(post.url_overridden_by_dest ?? post.url);
+  const domain = post.domain?.toLowerCase() || getUrlHostname(outboundUrl);
   const knownEmbed = buildKnownEmbed(outboundUrl);
   const { embedHtml, embedWidth, embedHeight } = getPostEmbedContent(post, oembed?.html);
   const parsedEmbedUrl = parseEmbedUrl(embedHtml);
@@ -956,7 +723,7 @@ function getExternalMedia(post: RedditPostData) {
 
   const isExternalDomain = domain.length > 0 && !isRedditMediaHost(domain) && !isLikelyImageUrl(outboundUrl);
 
-  if (!isExternalDomain && !embedUrl && !embedHtml) {
+  if (!isExternalDomain && !embedUrl && !embedHtml && post.post_hint !== 'rich:video') {
     return null;
   }
 
@@ -979,258 +746,73 @@ function isRedgifsExternalEmbed(
     return false;
   }
 
-  return (
-    external.provider?.toLowerCase() === 'redgifs' ||
-    hostMatches(getUrlHostname(external.embedUrl ?? ''), 'redgifs.com') ||
-    hostMatches(getUrlHostname(external.outboundUrl), 'redgifs.com')
-  );
-}
-
-function hasMediaObject(value: RedditPostData['media']): boolean {
-  return Boolean(
-    normalizeRedditVideo(value?.reddit_video) ||
-      normalizeEmbedHtml(value?.oembed?.html) ||
-      normalizeUrl(value?.oembed?.thumbnail_url),
-  );
-}
-
-function hasPreviewData(value: RedditPostData['preview']): boolean {
-  const images = Array.isArray(value?.images) ? value.images : [];
-  return Boolean(
-    normalizeRedditVideo(value?.reddit_video_preview) ||
-      images.some((image) =>
-        Boolean(
-          getSourceUrl(image.source) ||
-            Object.values(image.variants ?? {}).some((variant) => getSourceUrl(variant?.source)),
-        ),
-      ),
-  );
-}
-
-function getDirectPostMediaStrength(post: RedditPostData): number {
-  if (buildGalleryItems(post).length > 0) {
-    return 7;
-  }
-
-  if (getVideoMedia(post, true)) {
-    return 6;
-  }
-
-  const external = getExternalMedia(post);
-
-  if (external?.embedUrl || external?.embedHtml) {
-    return 5;
-  }
-
-  if (isLikelyImageUrl(getPostOutboundUrl(post)) || getSourceUrl(getPreviewImage(post))) {
-    return 4;
-  }
-
-  if (external) {
-    return 3;
-  }
-
-  return readString(post.selftext) || post.is_self ? 1 : 0;
-}
-
-function findBestCrosspostMediaSource(
-  post: RedditPostData,
-  depth = 0,
-  seen = new Set<RedditPostData>(),
-): RedditPostData {
-  if (depth > 3 || seen.has(post)) {
-    return post;
-  }
-
-  seen.add(post);
-  let best = post;
-  let bestStrength = getDirectPostMediaStrength(post);
-
-  if (depth === 3 || !Array.isArray(post.crosspost_parent_list)) {
-    return best;
-  }
-
-  for (const parent of post.crosspost_parent_list.slice(0, 4)) {
-    if (!parent || typeof parent !== 'object') {
-      continue;
-    }
-
-    const candidate = findBestCrosspostMediaSource(parent, depth + 1, seen);
-    const candidateStrength = getDirectPostMediaStrength(candidate);
-
-    if (candidateStrength > bestStrength) {
-      best = candidate;
-      bestStrength = candidateStrength;
-    }
-  }
-
-  return best;
-}
-
-function resolveMediaSourcePost(post: RedditPostData): RedditPostData {
-  const parent = findBestCrosspostMediaSource(post);
-
-  if (parent === post) {
-    return post;
-  }
-
-  const parentOutboundUrl = getPostOutboundUrl(parent);
-  const outerOutboundUrl = getPostOutboundUrl(post);
-  const outboundUrl = parentOutboundUrl || outerOutboundUrl;
-  const parentDomain = typeof parent.domain === 'string' ? parent.domain.trim() : '';
-  const parentHasGallery = Array.isArray(parent.gallery_data?.items) && parent.gallery_data.items.length > 0;
-  const parentHasMedia =
-    parentHasGallery ||
-    parent.is_video ||
-    hasMediaObject(parent.media) ||
-    hasMediaObject(parent.secure_media) ||
-    hasPreviewData(parent.preview);
-
-  return {
-    ...post,
-    url: outboundUrl,
-    url_overridden_by_dest: outboundUrl || null,
-    domain: parentDomain || getUrlHostname(outboundUrl) || readString(post.domain) || 'reddit.com',
-    selftext:
-      typeof parent.selftext === 'string' && parent.selftext.trim()
-        ? parent.selftext
-        : post.selftext,
-    over_18: Boolean(post.over_18 || parent.over_18),
-    is_self: parentHasMedia ? Boolean(post.is_self) : Boolean(parent.is_self),
-    is_gallery: Boolean(parent.is_gallery || parentHasGallery),
-    is_video: Boolean(parent.is_video),
-    post_hint: parent.post_hint || post.post_hint,
-    thumbnail:
-      (typeof parent.thumbnail === 'string' && parent.thumbnail.trim() ? parent.thumbnail : undefined) ??
-      post.thumbnail,
-    preview: hasPreviewData(parent.preview) ? parent.preview : post.preview,
-    gallery_data: parentHasGallery ? parent.gallery_data : post.gallery_data,
-    media_metadata: parentHasGallery ? parent.media_metadata : post.media_metadata,
-    media: hasMediaObject(parent.media) ? parent.media : post.media,
-    secure_media: hasMediaObject(parent.secure_media) ? parent.secure_media : post.secure_media,
-    media_embed: parent.media_embed?.content ? parent.media_embed : post.media_embed,
-    secure_media_embed: parent.secure_media_embed?.content ? parent.secure_media_embed : post.secure_media_embed,
-  };
-}
-
-function readString(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-function readFiniteNumber(value: unknown, fallback = 0): number {
-  const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function normalizePermalink(value: unknown): string {
-  const permalink = readString(value);
-
-  if (!permalink) {
-    return '';
-  }
-
-  try {
-    return new URL(permalink).pathname || '';
-  } catch {
-    return permalink.startsWith('/') ? permalink : `/${permalink}`;
-  }
-}
-
-function getPostIdentity(post: RedditPostData): { id: string; name: string; subreddit: string; permalink: string } {
-  const name = readString(post.name);
-  const rawPermalink = normalizePermalink(post.permalink);
-  const id =
-    readString(post.id) ||
-    name.replace(/^t3_/i, '') ||
-    rawPermalink.match(/\/comments\/([^/?#]+)/i)?.[1] ||
-    'unknown';
-  const subreddit =
-    readString(post.subreddit).replace(/^\/?r\//i, '') ||
-    rawPermalink.match(/^\/r\/([^/]+)/i)?.[1] ||
-    'unknown';
-  const permalink = rawPermalink || `/r/${subreddit}/comments/${id}/`;
-
-  return {
-    id,
-    name: name || `t3_${id}`,
-    subreddit,
-    permalink,
-  };
+  const providerValue = `${external.provider ?? ''} ${external.embedUrl ?? ''} ${external.outboundUrl}`.toLowerCase();
+  return providerValue.includes('redgifs');
 }
 
 export function normalizePost(post: RedditPostData): NormalizedPost {
-  const mediaPost = resolveMediaSourcePost(post);
-  const identity = getPostIdentity(post);
-  const discussionUrl = `https://www.reddit.com${identity.permalink}`;
-  const outboundUrl = getPostOutboundUrl(mediaPost) || discussionUrl;
-  const imageSource = getPreviewImage(mediaPost);
-  const thumbnailUrl = getThumbnailUrl(mediaPost);
+  const outboundUrl = normalizeUrl(post.url_overridden_by_dest ?? post.url);
+  const imageSource = getPreviewImage(post);
+  const thumbnailUrl = getThumbnailUrl(post);
 
   let media: NormalizedPost['media'];
 
-  if (mediaPost.is_self) {
+  if (post.is_self) {
     media = { type: 'text' };
   } else {
-    const galleryItems = buildGalleryItems(mediaPost);
-    const primaryVideo = getVideoMedia(mediaPost, false);
+    const galleryItems = buildGalleryItems(post);
 
     if (galleryItems.length > 0) {
       media = { type: 'gallery', items: galleryItems };
-    } else if (primaryVideo) {
-      media = primaryVideo;
-    } else if (isLikelyImageUrl(outboundUrl)) {
-      const sources = getPostResponsiveImageSources(mediaPost);
-      media = {
-        type: 'image',
-        ...getBestImage(imageSource, outboundUrl, true),
-        ...(sources.length > 0 ? { sources } : {}),
-      };
     } else {
-      const external = getExternalMedia(mediaPost);
-      const canUsePreviewVideo =
-        !(external?.embedUrl || external?.embedHtml) || isRedgifsExternalEmbed(external);
-      const previewVideo = canUsePreviewVideo ? getVideoMedia(mediaPost, true) : null;
+      const external = getExternalMedia(post);
 
-      if (previewVideo) {
-        media = previewVideo;
-      } else if (external) {
+      if (external && isRedgifsExternalEmbed(external)) {
         media = external;
       } else {
-        const canUseImageFallback = !isHostedVideoPost(mediaPost);
-        const imageFallbackUrl = canUseImageFallback ? thumbnailUrl : '';
-        const hasImageCandidate = Boolean(getSourceUrl(imageSource) || imageFallbackUrl);
+        const video = getVideoMedia(post, !(external?.embedUrl || external?.embedHtml));
 
-        if (canUseImageFallback && hasImageCandidate) {
-          const sources = getPostResponsiveImageSources(mediaPost);
-          media = {
-            type: 'image',
-            ...getBestImage(imageSource, imageFallbackUrl),
-            ...(sources.length > 0 ? { sources } : {}),
-          };
+        if (video) {
+          media = video;
+        } else if (external) {
+          media = external;
         } else {
-          media = { type: 'link', outboundUrl };
+          const canUseImageFallback = !isHostedVideoPost(post);
+          const imageFallbackUrl = canUseImageFallback
+            ? (isLikelyImageUrl(outboundUrl) ? outboundUrl : thumbnailUrl)
+            : '';
+
+          if (
+            canUseImageFallback &&
+            (imageSource?.url || imageSource?.u || imageFallbackUrl || post.post_hint === 'image')
+          ) {
+            media = {
+              type: 'image',
+              ...getBestImage(imageSource, imageFallbackUrl || outboundUrl),
+            };
+          } else {
+            media = { type: 'link', outboundUrl };
+          }
         }
       }
     }
   }
 
-  const rawSelfText =
-    readString(post.selftext) || (mediaPost !== post ? readString(mediaPost.selftext) : '');
-
   return {
-    id: identity.id,
-    name: identity.name,
-    title: readString(post.title) || 'Untitled post',
+    id: post.id,
+    name: post.name,
+    title: post.title,
     author: normalizeAuthor(post.author),
-    flairText: readString(post.link_flair_text) || undefined,
-    subreddit: identity.subreddit,
-    permalink: identity.permalink,
-    score: readFiniteNumber(post.score),
-    numComments: Math.max(0, readFiniteNumber(post.num_comments)),
-    createdUtc: Math.max(0, readFiniteNumber(post.created_utc)),
-    selfText: stripSubmissionBoilerplate(rawSelfText),
-    isNsfw: Boolean(post.over_18 || mediaPost.over_18),
+    flairText: post.link_flair_text?.trim() || undefined,
+    subreddit: post.subreddit,
+    permalink: post.permalink,
+    score: post.score,
+    numComments: post.num_comments,
+    createdUtc: post.created_utc,
+    selfText: stripSubmissionBoilerplate(post.selftext ?? ''),
+    isNsfw: post.over_18,
     outboundUrl,
     media,
   };
 }
+

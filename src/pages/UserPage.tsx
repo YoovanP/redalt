@@ -1,21 +1,20 @@
 import { type CSSProperties, useCallback, useMemo } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { LoadMoreButton, LoadMoreRecovery } from '../components/LoadMoreButton';
-import { SortControls } from '../components/SortControls';
+import { LoadMoreButton } from '../components/LoadMoreButton';
 import { PostCard } from '../components/PostCard';
 import { ShortsFeed } from '../components/ShortsFeed';
 import { StateView } from '../components/StateView';
 import { getValidatedListingSort, getValidatedTopTimeRange, isMediaPost } from '../lib/feedUtils';
-import { fetchUserListing, type FetchListingOptions, type ListingSort, type TopTimeRange } from '../lib/redditApi';
+import { fetchUserListing, type FetchListingOptions } from '../lib/redditApi';
 import { useUiSettings } from '../lib/uiSettings';
 import { useNearEndLoadMore, usePostListingFeed } from '../lib/usePostListingFeed';
 
 export function UserPage() {
   const {
-    settings: { columns, videoFeedMode, cardMode, loadMoreMode, fallbackMediaSource, redditApiSource },
+    settings: { columns, videoFeedMode, cardMode, loadMoreMode, fallbackMediaSource },
   } = useUiSettings();
   const { username = '' } = useParams();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const sort = getValidatedListingSort(searchParams.get('sort'));
   const topTimeRange = getValidatedTopTimeRange(searchParams.get('t'));
   const fetchPage = useCallback(
@@ -27,27 +26,6 @@ export function UserPage() {
       }),
     [username, sort, topTimeRange],
   );
-
-  const onSortChange = (nextSort: ListingSort) => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('sort', nextSort);
-
-    if (nextSort !== 'top') {
-      nextParams.delete('t');
-    } else if (!nextParams.get('t')) {
-      nextParams.set('t', 'day');
-    }
-
-    setSearchParams(nextParams);
-  };
-
-  const onTopTimeRangeChange = (nextRange: TopTimeRange) => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('sort', 'top');
-    nextParams.set('t', nextRange);
-    setSearchParams(nextParams);
-  };
-
   const {
     normalizedPosts,
     after,
@@ -55,12 +33,9 @@ export function UserPage() {
     loadingMore,
     error,
     loadMoreError,
-    loadMoreRetryAt,
     loadMore,
-    retryLoadMore,
-    retry,
   } = usePostListingFeed({
-    sourceKey: `${username}:${sort}:${topTimeRange}:${fallbackMediaSource}:${redditApiSource}`,
+    sourceKey: `${username}:${sort}:${topTimeRange}:${fallbackMediaSource}`,
     fetchPage,
     videoFeedMode,
     initialErrorMessage: 'Unable to load user feed.',
@@ -76,7 +51,7 @@ export function UserPage() {
   const { nearEndRef, triggerIndex } = useNearEndLoadMore({
     after,
     loadingMore,
-    disabled: videoFeedMode || loadMoreMode === 'button' || Boolean(loadMoreError),
+    disabled: videoFeedMode || loadMoreMode === 'button',
     itemCount: visiblePosts.length,
     loadMore,
   });
@@ -86,38 +61,15 @@ export function UserPage() {
   }
 
   if (error) {
-    return (
-      <StateView
-        kind="error"
-        message="Posts from this user are temporarily unavailable."
-        detail={error}
-        actionLabel="Try again"
-        onAction={retry}
-        alternateActionLabel="Open on Reddit"
-        alternateActionHref={`https://www.reddit.com/user/${encodeURIComponent(username)}/`}
-      />
-    );
+    return <StateView kind="error" message={error} />;
   }
 
   if (visiblePosts.length === 0) {
     return (
-      <section>
-        <StateView
-          kind="empty"
-          message={videoFeedMode ? 'No media posts found in the pages checked for this user.' : 'This user has no visible posts.'}
-        />
-        {after && (
-          <div>
-            {loadMoreError ? (
-              <LoadMoreRecovery message={loadMoreError} loading={loadingMore} onRetry={retryLoadMore} retryAt={loadMoreRetryAt} />
-            ) : (
-              <LoadMoreButton loading={loadingMore} onClick={loadMore}>
-                Check more posts
-              </LoadMoreButton>
-            )}
-          </div>
-        )}
-      </section>
+      <StateView
+        kind="empty"
+        message={videoFeedMode ? 'No media posts found for this user.' : 'This user has no visible posts.'}
+      />
     );
   }
 
@@ -126,14 +78,6 @@ export function UserPage() {
       {!videoFeedMode && (
         <>
           <h2>/u/{username}</h2>
-          <div className="feed-toolbar">
-            <SortControls
-              sort={sort}
-              topTimeRange={topTimeRange}
-              onSortChange={onSortChange}
-              onTopTimeRangeChange={onTopTimeRangeChange}
-            />
-          </div>
         </>
       )}
 
@@ -142,31 +86,25 @@ export function UserPage() {
           posts={visiblePosts}
           hasMore={Boolean(after)}
           loadingMore={loadingMore}
-          loadMoreError={loadMoreError}
-          loadMoreRetryAt={loadMoreRetryAt}
           onNearEnd={loadMore}
-          onRetryLoadMore={retryLoadMore}
         />
       ) : (
         <div className="post-list" style={{ '--post-columns': columns } as CSSProperties}>
           {visiblePosts.map((post, index) => (
-            <div key={post.name}>
+            <article key={post.name}>
               {index === triggerIndex && after && <div ref={nearEndRef} className="near-end-trigger" />}
               <PostCard post={post} cardMode={cardMode} />
-            </div>
+            </article>
           ))}
         </div>
       )}
 
       {after && !videoFeedMode && (
         <div>
-          {loadMoreError ? (
-            <LoadMoreRecovery message={loadMoreError} loading={loadingMore} onRetry={retryLoadMore} retryAt={loadMoreRetryAt} />
-          ) : (
-            <LoadMoreButton loading={loadingMore} onClick={loadMore}>
-              Load more
-            </LoadMoreButton>
-          )}
+          <LoadMoreButton loading={loadingMore} onClick={loadMore}>
+            Load more
+          </LoadMoreButton>
+          {loadMoreError && <p className="meta">{loadMoreError}</p>}
         </div>
       )}
     </section>

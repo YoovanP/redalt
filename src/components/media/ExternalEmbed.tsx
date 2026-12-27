@@ -1,7 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { isTrustedEmbedUrl } from '../../lib/normalizePost';
-import { MediaShell } from './MediaShell';
-import { useNearViewport } from './useNearViewport';
 
 type ExternalEmbedProps = {
   embedUrl?: string;
@@ -12,39 +9,9 @@ type ExternalEmbedProps = {
   embedWidth?: number;
   embedHeight?: number;
   showOutboundLink?: boolean;
-  active?: boolean;
-  nearby?: boolean;
 };
 
 type ProviderType = 'youtube' | 'vimeo' | 'redgifs' | 'other';
-
-function urlHostMatches(value: string | undefined, expectedHost: string): boolean {
-  if (!value) {
-    return false;
-  }
-
-  try {
-    const hostname = new URL(value).hostname.toLowerCase().replace(/\.+$/g, '');
-    const normalizedExpectedHost = expectedHost.toLowerCase().replace(/^\.+|\.+$/g, '');
-    return hostname === normalizedExpectedHost || hostname.endsWith(`.${normalizedExpectedHost}`);
-  } catch {
-    return false;
-  }
-}
-
-function hasProviderHost(
-  embedUrl: string | undefined,
-  outboundUrl: string | undefined,
-  expectedHosts: string[],
-): boolean {
-  return [embedUrl, outboundUrl].some((value) =>
-    expectedHosts.some((expectedHost) => urlHostMatches(value, expectedHost)),
-  );
-}
-
-function providerMatches(provider: string | undefined, expectedProvider: string): boolean {
-  return provider?.trim().toLowerCase() === expectedProvider.toLowerCase();
-}
 
 function decodeBasicEntities(value: string): string {
   return value
@@ -58,18 +25,15 @@ function decodeBasicEntities(value: string): string {
 }
 
 function isLikelyVerticalEmbed(embedUrl?: string, outboundUrl?: string, provider?: string): boolean {
+  const value = `${embedUrl ?? ''} ${outboundUrl ?? ''} ${provider ?? ''}`.toLowerCase();
+
   return (
-    hasProviderHost(embedUrl, outboundUrl, ['tiktok.com']) ||
-    hasProviderHost(embedUrl, outboundUrl, ['instagram.com', 'instagr.am']) ||
-    hasProviderHost(embedUrl, outboundUrl, ['redgifs.com']) ||
-    providerMatches(provider, 'TikTok') ||
-    providerMatches(provider, 'Instagram') ||
-    providerMatches(provider, 'Redgifs') ||
-    [embedUrl, outboundUrl].some(
-      (value) =>
-        (urlHostMatches(value, 'youtube.com') || urlHostMatches(value, 'youtube-nocookie.com')) &&
-        /\/shorts\//i.test(value ?? ''),
-    )
+    value.includes('tiktok') ||
+    value.includes('instagram') ||
+    value.includes('instagr.am') ||
+    value.includes('/reel/') ||
+    value.includes('/shorts/') ||
+    value.includes('redgifs')
   );
 }
 
@@ -78,18 +42,17 @@ function getEmbedProviderType(
   outboundUrl?: string,
   provider?: string,
 ): ProviderType {
-  if (
-    hasProviderHost(embedUrl, outboundUrl, ['youtube.com', 'youtube-nocookie.com', 'youtu.be']) ||
-    providerMatches(provider, 'YouTube')
-  ) {
+  const value = `${embedUrl ?? ''} ${outboundUrl ?? ''} ${provider ?? ''}`.toLowerCase();
+
+  if (value.includes('youtube') || value.includes('youtu.be')) {
     return 'youtube';
   }
 
-  if (hasProviderHost(embedUrl, outboundUrl, ['vimeo.com']) || providerMatches(provider, 'Vimeo')) {
+  if (value.includes('vimeo')) {
     return 'vimeo';
   }
 
-  if (hasProviderHost(embedUrl, outboundUrl, ['redgifs.com']) || providerMatches(provider, 'Redgifs')) {
+  if (value.includes('redgifs')) {
     return 'redgifs';
   }
 
@@ -101,9 +64,7 @@ function withYouTubeApi(url: string): string {
     const parsed = new URL(url);
 
     if (
-      (urlHostMatches(url, 'youtube.com') ||
-        urlHostMatches(url, 'youtube-nocookie.com') ||
-        urlHostMatches(url, 'youtu.be')) &&
+      (parsed.hostname.includes('youtube.com') || parsed.hostname.includes('youtu.be')) &&
       !parsed.searchParams.has('enablejsapi')
     ) {
       parsed.searchParams.set('enablejsapi', '1');
@@ -226,15 +187,10 @@ export function ExternalEmbed({
   embedWidth,
   embedHeight,
   showOutboundLink = true,
-  active,
-  nearby,
 }: ExternalEmbedProps) {
-  const { ref: containerRef, isNear } = useNearViewport();
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const loadTimeoutRef = useRef<number | undefined>(undefined);
-  const mountedRef = useRef(false);
-  const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [attempt, setAttempt] = useState(0);
+  const [htmlEmbedHeight, setHtmlEmbedHeight] = useState<number | null>(null);
   const providerType = useMemo(
     () => getEmbedProviderType(embedUrl, outboundUrl, provider),
     [embedUrl, outboundUrl, provider],
@@ -244,8 +200,7 @@ export function ExternalEmbed({
       return undefined;
     }
 
-    const candidate = providerType === 'youtube' ? withYouTubeApi(embedUrl) : embedUrl;
-    return isTrustedEmbedUrl(candidate) ? candidate : undefined;
+    return providerType === 'youtube' ? withYouTubeApi(embedUrl) : embedUrl;
   }, [embedUrl, providerType]);
   const resolvedEmbedHtml = useMemo(() => {
     const normalized = decodeBasicEntities(embedHtml ?? '').trim();
@@ -256,25 +211,10 @@ export function ExternalEmbed({
     [resolvedEmbedHtml, resolvedEmbedUrl],
   );
   const vertical = isLikelyVerticalEmbed(resolvedEmbedUrl, outboundUrl, provider);
-  const shouldMount = nearby ?? active ?? (mountedRef.current || isNear);
-  const showEmbed = shouldMount && status !== 'error';
 
   useEffect(() => {
-    if (shouldMount) {
-      mountedRef.current = true;
-    }
-  }, [shouldMount]);
-
-  useEffect(() => {
-    if (!shouldMount || (!resolvedEmbedUrl && !embedDocument)) {
-      setStatus('idle');
-      return;
-    }
-
-    setStatus('loading');
-    loadTimeoutRef.current = window.setTimeout(() => setStatus('error'), 30_000);
-    return () => window.clearTimeout(loadTimeoutRef.current);
-  }, [attempt, embedDocument, resolvedEmbedUrl, shouldMount]);
+    setHtmlEmbedHeight(null);
+  }, [resolvedEmbedUrl, resolvedEmbedHtml]);
 
   useEffect(() => {
     const target = containerRef.current;
@@ -303,47 +243,71 @@ export function ExternalEmbed({
     };
   }, [providerType, resolvedEmbedUrl]);
 
+  useEffect(() => {
+    if (!embedDocument) {
+      return;
+    }
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow || !event.data || typeof event.data !== 'object') {
+        return;
+      }
+
+      const payload = event.data as { type?: unknown; height?: unknown };
+
+      if (payload.type !== 'redalt-embed-height') {
+        return;
+      }
+
+      const nextHeight = Number(payload.height);
+
+      if (!Number.isFinite(nextHeight) || nextHeight <= 0) {
+        return;
+      }
+
+      setHtmlEmbedHeight(Math.min(Math.max(Math.round(nextHeight), vertical ? 460 : 360), 1600));
+    };
+
+    window.addEventListener('message', onMessage);
+
+    return () => {
+      window.removeEventListener('message', onMessage);
+    };
+  }, [embedDocument, vertical]);
+
+  const frameStyle = embedDocument
+    ? {
+        aspectRatio: 'auto',
+        height: `${htmlEmbedHeight ?? embedHeight ?? (vertical ? 560 : 420)}px`,
+      }
+    : embedWidth && embedHeight
+      ? {
+          aspectRatio: `${embedWidth} / ${embedHeight}`,
+        }
+      : undefined;
+
   return (
-    <MediaShell
-      outerRef={containerRef}
-      width={embedWidth ?? (vertical ? 9 : 16)}
-      height={embedHeight ?? (vertical ? 16 : 9)}
-      className={`external-media${vertical ? ' external-media-vertical' : ''}`}
-      status={resolvedEmbedUrl || embedDocument ? status : thumbnailUrl ? 'ready' : 'error'}
-      sourceUrl={outboundUrl}
-      onRetry={() => setAttempt((value) => value + 1)}
-    >
-      {showEmbed && resolvedEmbedUrl ? (
+    <div className="media-block external-media" ref={containerRef}>
+      {resolvedEmbedUrl ? (
         <iframe
-          key={attempt}
           ref={iframeRef}
           className={`external-frame${vertical ? ' external-frame-vertical' : ''}`}
           src={resolvedEmbedUrl}
           title={provider ?? 'External embed'}
+          loading={providerType === 'redgifs' ? 'eager' : 'lazy'}
           allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture; web-share"
-          sandbox="allow-forms allow-popups allow-presentation allow-same-origin allow-scripts"
-          referrerPolicy="strict-origin-when-cross-origin"
-          onLoad={() => {
-            window.clearTimeout(loadTimeoutRef.current);
-            setStatus('ready');
-          }}
-          onError={() => setStatus('error')}
+          style={frameStyle}
         />
-      ) : showEmbed && embedDocument ? (
+      ) : embedDocument ? (
         <iframe
-          key={attempt}
           ref={iframeRef}
           className={`external-frame${vertical ? ' external-frame-vertical' : ''}`}
           srcDoc={embedDocument}
           title={provider ?? 'External embed'}
+          loading={providerType === 'redgifs' ? 'eager' : 'lazy'}
           allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture; web-share"
-          sandbox="allow-forms allow-popups allow-presentation allow-scripts"
-          referrerPolicy="no-referrer"
-          onLoad={() => {
-            window.clearTimeout(loadTimeoutRef.current);
-            setStatus('ready');
-          }}
-          onError={() => setStatus('error')}
+          sandbox="allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation allow-same-origin allow-scripts"
+          style={frameStyle}
         />
       ) : thumbnailUrl ? (
         <a href={outboundUrl} target="_blank" rel="noreferrer">
@@ -351,21 +315,17 @@ export function ExternalEmbed({
             className="post-image"
             src={thumbnailUrl}
             alt={provider ?? 'External media preview'}
-            loading="lazy"
+            loading={providerType === 'redgifs' ? 'eager' : 'lazy'}
             referrerPolicy="no-referrer"
           />
         </a>
-      ) : (
-        <a className="external-placeholder" href={outboundUrl} target="_blank" rel="noreferrer">
-          Open {provider ?? 'external media'}
-        </a>
-      )}
+      ) : null}
 
       {showOutboundLink && (
         <a href={outboundUrl} target="_blank" rel="noreferrer">
           Open on {provider ?? 'external site'}
         </a>
       )}
-    </MediaShell>
+    </div>
   );
 }

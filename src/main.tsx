@@ -31,23 +31,7 @@ if ('serviceWorker' in navigator) {
       return;
     }
 
-    let reloadingForWorker = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!reloadingForWorker) {
-        reloadingForWorker = true;
-        window.location.reload();
-      }
-    });
-
-    void navigator.serviceWorker
-      .register('/sw.js', { updateViaCache: 'none' })
-      .then((registration) => {
-        registration.waiting?.postMessage({ type: 'redalt-skip-waiting' });
-        return registration.update();
-      })
-      .catch(() => {
-        // The app remains usable when service-worker registration is blocked.
-      });
+    void navigator.serviceWorker.register('/sw.js');
   });
 }
 

@@ -1,5 +1,4 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { readStorageItem, writeStorageItem } from './browserStorage';
 
 export type ThemeName =
   | 'dark'
@@ -11,7 +10,8 @@ export type ThemeName =
   | 'ocean'
   | 'grape'
   | 'desert'
-  | 'monochrome';
+  | 'monochrome'
+  | 'true-black';
 
 export type CardMode = 'default' | 'compact' | 'content-only';
 
@@ -19,9 +19,7 @@ export type FallbackMediaSource = 'instance' | 'reddit';
 
 export type LoadMoreMode = 'scroll' | 'button';
 
-export type RedditApiSource = 'auto' | 'same-origin';
-
-export type UiSettings = {
+type UiSettings = {
   theme: ThemeName;
   autoplayVideos: boolean;
   autoplayWithAudio: boolean;
@@ -32,7 +30,6 @@ export type UiSettings = {
   openInNewTab: boolean;
   fallbackMediaSource: FallbackMediaSource;
   loadMoreMode: LoadMoreMode;
-  redditApiSource: RedditApiSource;
 };
 
 type UiSettingsContextType = {
@@ -53,12 +50,9 @@ const defaultSettings: UiSettings = {
   openInNewTab: false,
   fallbackMediaSource: 'instance',
   loadMoreMode: 'scroll',
-  redditApiSource: 'auto',
 };
 
 const UiSettingsContext = createContext<UiSettingsContextType | null>(null);
-const PlaybackSettingsContext = createContext({ autoplayVideos: false, autoplayWithAudio: false });
-const OpenInNewTabContext = createContext(false);
 
 function normalizeSettings(input: unknown): UiSettings {
   if (!input || typeof input !== 'object') {
@@ -76,7 +70,8 @@ function normalizeSettings(input: unknown): UiSettings {
     value.theme === 'ocean' ||
     value.theme === 'grape' ||
     value.theme === 'desert' ||
-    value.theme === 'monochrome'
+    value.theme === 'monochrome' ||
+    value.theme === 'true-black'
       ? value.theme
       : defaultSettings.theme;
 
@@ -95,12 +90,6 @@ function normalizeSettings(input: unknown): UiSettings {
       ? value.loadMoreMode
       : defaultSettings.loadMoreMode;
 
-  const redditApiSource =
-    value.redditApiSource === 'auto' ||
-    value.redditApiSource === 'same-origin'
-      ? value.redditApiSource
-      : defaultSettings.redditApiSource;
-
   return {
     theme,
     autoplayVideos: Boolean(value.autoplayVideos),
@@ -118,66 +107,43 @@ function normalizeSettings(input: unknown): UiSettings {
         : defaultSettings.openInNewTab,
     fallbackMediaSource: value.fallbackMediaSource === 'reddit' ? 'reddit' : 'instance',
     loadMoreMode,
-    redditApiSource,
   };
 }
 
 export function UiSettingsProvider({ children }: { children: React.ReactNode }) {
-  const [settings, setSettings] = useState<UiSettings>(() => {
+  const [settings, setSettings] = useState<UiSettings>(defaultSettings);
+
+  useEffect(() => {
     try {
-      const raw = readStorageItem('local', STORAGE_KEY);
+      const raw = localStorage.getItem(STORAGE_KEY);
 
       if (!raw) {
-        return defaultSettings;
+        return;
       }
 
-      return normalizeSettings(JSON.parse(raw) as unknown);
+      const parsed = JSON.parse(raw) as unknown;
+      setSettings(normalizeSettings(parsed));
     } catch {
-      return defaultSettings;
+      setSettings(defaultSettings);
     }
-  });
+  }, []);
 
   useEffect(() => {
     document.body.dataset.theme = settings.theme;
-    writeStorageItem('local', STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   }, [settings]);
 
   const value = useMemo(
     () => ({
       settings,
       updateSettings: (partial: Partial<UiSettings>) => {
-        setSettings((previous) => {
-          const next = normalizeSettings({ ...previous, ...partial });
-
-          return next;
-        });
+        setSettings((previous) => normalizeSettings({ ...previous, ...partial }));
       },
     }),
     [settings],
   );
 
-  const playbackSettings = useMemo(() => ({
-    autoplayVideos: settings.autoplayVideos,
-    autoplayWithAudio: settings.autoplayWithAudio,
-  }), [settings.autoplayVideos, settings.autoplayWithAudio]);
-
-  return (
-    <UiSettingsContext.Provider value={value}>
-      <PlaybackSettingsContext.Provider value={playbackSettings}>
-        <OpenInNewTabContext.Provider value={settings.openInNewTab}>
-          {children}
-        </OpenInNewTabContext.Provider>
-      </PlaybackSettingsContext.Provider>
-    </UiSettingsContext.Provider>
-  );
-}
-
-export function usePlaybackSettings() {
-  return useContext(PlaybackSettingsContext);
-}
-
-export function useOpenInNewTab() {
-  return useContext(OpenInNewTabContext);
+  return <UiSettingsContext.Provider value={value}>{children}</UiSettingsContext.Provider>;
 }
 
 export function useUiSettings() {

@@ -1,6 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { readStorageItem, writeStorageItem } from '../lib/browserStorage';
 import { addWatchHistory, toggleSavedPost } from '../lib/localLibrary';
 import { RenderMedia } from './media/RenderMedia';
 import type { NormalizedPost } from '../types/reddit';
@@ -9,28 +8,15 @@ type ShortsFeedProps = {
   posts: NormalizedPost[];
   hasMore: boolean;
   loadingMore: boolean;
-  loadMoreError?: string | null;
-  loadMoreRetryAt?: number | null;
   onNearEnd: () => void;
-  onRetryLoadMore?: () => void;
 };
 
-export function ShortsFeed({
-  posts,
-  hasMore,
-  loadingMore,
-  loadMoreError = null,
-  loadMoreRetryAt = null,
-  onNearEnd,
-  onRetryLoadMore,
-}: ShortsFeedProps) {
+export function ShortsFeed({ posts, hasMore, loadingMore, onNearEnd }: ShortsFeedProps) {
   const navigate = useNavigate();
   const feedRef = useRef<HTMLDivElement | null>(null);
   const nearEndRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLElement | null>>([]);
   const videoRefs = useRef<Map<string, HTMLVideoElement | null>>(new Map());
-  const intersectionRatiosRef = useRef<Map<number, number>>(new Map());
-  const previousActivePostRef = useRef<string | null>(null);
   const gestureRef = useRef<{
     index: number;
     startX: number;
@@ -50,47 +36,29 @@ export function ShortsFeed({
   const [activeIndex, setActiveIndex] = useState(0);
   const [quickMenuIndex, setQuickMenuIndex] = useState<number | null>(null);
   const [gestureMessage, setGestureMessage] = useState<string | null>(null);
-  const [recoveryNow, setRecoveryNow] = useState(() => Date.now());
   const [shortsMuted, setShortsMuted] = useState(() => {
-    const raw = readStorageItem('local', 'redalt.shortsMuted');
+    const raw = localStorage.getItem('redalt.shortsMuted');
     return raw === null ? true : raw === 'true';
   });
   const [playbackRate, setPlaybackRate] = useState(() => {
-    const raw = Number(readStorageItem('local', 'redalt.shortsPlaybackRate') ?? '1');
+    const raw = Number(localStorage.getItem('redalt.shortsPlaybackRate') ?? '1');
     return raw === 0.75 || raw === 1 || raw === 1.25 || raw === 1.5 || raw === 2 ? raw : 1;
   });
   const [showOverlay, setShowOverlay] = useState(() => {
-    const raw = readStorageItem('local', 'redalt.shortsShowOverlay');
+    const raw = localStorage.getItem('redalt.shortsShowOverlay');
     return raw === null ? true : raw === 'true';
   });
 
   useEffect(() => {
-    writeStorageItem('local', 'redalt.shortsMuted', String(shortsMuted));
+    localStorage.setItem('redalt.shortsMuted', String(shortsMuted));
   }, [shortsMuted]);
 
   useEffect(() => {
-    if (!loadMoreRetryAt || loadMoreRetryAt <= Date.now()) {
-      return;
-    }
-
-    setRecoveryNow(Date.now());
-    const intervalId = window.setInterval(() => {
-      const nextNow = Date.now();
-      setRecoveryNow(nextNow);
-
-      if (nextNow >= loadMoreRetryAt) {
-        window.clearInterval(intervalId);
-      }
-    }, 1_000);
-    return () => window.clearInterval(intervalId);
-  }, [loadMoreRetryAt]);
-
-  useEffect(() => {
-    writeStorageItem('local', 'redalt.shortsPlaybackRate', String(playbackRate));
+    localStorage.setItem('redalt.shortsPlaybackRate', String(playbackRate));
   }, [playbackRate]);
 
   useEffect(() => {
-    writeStorageItem('local', 'redalt.shortsShowOverlay', String(showOverlay));
+    localStorage.setItem('redalt.shortsShowOverlay', String(showOverlay));
   }, [showOverlay]);
 
   useEffect(() => {
@@ -103,9 +71,31 @@ export function ShortsFeed({
 
   useEffect(() => {
     const feed = feedRef.current;
+
+    if (!feed || !hasMore || loadingMore) {
+      return;
+    }
+
+    const onScroll = () => {
+      const remaining = feed.scrollHeight - (feed.scrollTop + feed.clientHeight);
+
+      if (remaining < 820) {
+        onNearEnd();
+      }
+    };
+
+    feed.addEventListener('scroll', onScroll, { passive: true });
+
+    return () => {
+      feed.removeEventListener('scroll', onScroll);
+    };
+  }, [hasMore, loadingMore, onNearEnd, posts.length]);
+
+  useEffect(() => {
+    const feed = feedRef.current;
     const target = nearEndRef.current;
 
-    if (!feed || !target || !hasMore || loadingMore || loadMoreError) {
+    if (!feed || !target || !hasMore || loadingMore) {
       return;
     }
 
@@ -130,7 +120,7 @@ export function ShortsFeed({
     return () => {
       observer.disconnect();
     };
-  }, [hasMore, loadMoreError, loadingMore, onNearEnd, posts.length]);
+  }, [hasMore, loadingMore, onNearEnd, posts.length]);
 
   useEffect(() => {
     const feed = feedRef.current;
@@ -141,20 +131,21 @@ export function ShortsFeed({
 
     const observer = new IntersectionObserver(
       (entries) => {
+        let bestIndex = activeIndex;
+        let bestRatio = 0;
+
         for (const entry of entries) {
           const indexValue = Number((entry.target as HTMLElement).dataset.index ?? '-1');
-          if (indexValue >= 0) intersectionRatiosRef.current.set(indexValue, entry.isIntersecting ? entry.intersectionRatio : 0);
-        }
 
-        let bestIndex = 0;
-        let bestRatio = -1;
-        for (const [indexValue, ratio] of intersectionRatiosRef.current) {
-          if (ratio > bestRatio) {
+          if (entry.isIntersecting && indexValue >= 0 && entry.intersectionRatio > bestRatio) {
+            bestRatio = entry.intersectionRatio;
             bestIndex = indexValue;
-            bestRatio = ratio;
           }
         }
-        setActiveIndex((current) => bestRatio > 0 && bestIndex !== current ? bestIndex : current);
+
+        if (bestIndex !== activeIndex) {
+          setActiveIndex(bestIndex);
+        }
       },
       {
         root: feed,
@@ -171,7 +162,7 @@ export function ShortsFeed({
     return () => {
       observer.disconnect();
     };
-  }, [posts.length]);
+  }, [posts.length, activeIndex]);
 
   useEffect(() => {
     const feed = feedRef.current;
@@ -203,26 +194,15 @@ export function ShortsFeed({
   }, [activeIndex, posts.length]);
 
   useEffect(() => {
-    const activePostName = posts[activeIndex]?.name;
-    const previousVideo = previousActivePostRef.current
-      ? videoRefs.current.get(previousActivePostRef.current)
-      : null;
-    previousVideo?.pause();
-
-    const activeVideo = activePostName ? videoRefs.current.get(activePostName) : null;
-    if (activeVideo) {
-      activeVideo.muted = shortsMuted;
-      activeVideo.playbackRate = playbackRate;
-      if (activeVideo.autoplay) void activeVideo.play().catch(() => undefined);
+    for (const [_, video] of videoRefs.current) {
+      if (video) {
+        video.muted = shortsMuted;
+        video.playbackRate = playbackRate;
+      }
     }
-
-    previousActivePostRef.current = activePostName ?? null;
-  }, [activeIndex, playbackRate, posts, shortsMuted]);
+  }, [shortsMuted, playbackRate]);
 
   const triggerIndex = Math.max(0, posts.length - 3);
-  const retryCountdown = loadMoreRetryAt && loadMoreRetryAt > recoveryNow
-    ? Math.max(0, Math.ceil((loadMoreRetryAt - recoveryNow) / 1000))
-    : null;
 
   const scrollToIndex = (index: number) => {
     const clamped = Math.max(0, Math.min(posts.length - 1, index));
@@ -405,13 +385,7 @@ export function ShortsFeed({
               }
             }}
           >
-            <RenderMedia
-              post={post}
-              expanded
-              mode="shorts"
-              active={index === activeIndex}
-              nearby={Math.abs(index - activeIndex) <= 1}
-            />
+            <RenderMedia post={post} expanded mode="shorts" />
           </div>
           {showOverlay && (
             <div className="shorts-overlay">
@@ -463,19 +437,6 @@ export function ShortsFeed({
           )}
         </article>
       ))}
-
-      {loadMoreError && onRetryLoadMore && (
-        <div className="shorts-load-more-recovery" role="status" aria-live="polite">
-          <p>{loadMoreError}</p>
-          <button type="button" className="post-action-button" disabled={loadingMore || Boolean(retryCountdown)} onClick={onRetryLoadMore}>
-            {loadingMore
-              ? 'Retrying...'
-              : retryCountdown
-                ? `Retry in ${String(Math.floor(retryCountdown / 60)).padStart(2, '0')}:${String(retryCountdown % 60).padStart(2, '0')}`
-                : 'Retry load more'}
-          </button>
-        </div>
-      )}
 
       {gestureMessage && <div className="shorts-gesture-message">{gestureMessage}</div>}
     </div>

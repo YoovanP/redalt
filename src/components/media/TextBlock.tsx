@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { MarkdownText } from '../MarkdownText';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 type TextBlockProps = {
   text: string;
@@ -22,11 +23,16 @@ export function TextBlock({ text, expanded = false }: TextBlockProps) {
 
   return (
     <div>
-      <MarkdownText
-        text={trimmedText}
-        className={markdownClassName}
-        maxSourceLength={collapsed ? TEXT_PREVIEW_LIMIT : undefined}
-      />
+      <div className={markdownClassName}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
+          }}
+        >
+          {trimmedText}
+        </ReactMarkdown>
+      </div>
       {!expanded && isLongText && (
         <button
           type="button"

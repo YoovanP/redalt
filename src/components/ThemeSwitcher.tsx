@@ -1,6 +1,6 @@
 import { useUiSettings } from '../lib/uiSettings';
 
-export const THEMES = [
+const THEMES = [
   { value: 'dark', label: 'Dark' },
   { value: 'light', label: 'Light' },
   { value: 'midnight', label: 'Midnight' },
@@ -11,6 +11,7 @@ export const THEMES = [
   { value: 'grape', label: 'Grape' },
   { value: 'desert', label: 'Desert' },
   { value: 'monochrome', label: 'Mono' },
+  { value: 'true-black', label: 'True Black' },
 ] as const;
 
 type ThemeSwitcherProps = {

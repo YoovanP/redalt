@@ -1,8 +1,6 @@
 import type { NormalizedPost } from '../types/reddit';
-import { readStorageItem, writeStorageItem } from './browserStorage';
 
 export type LibraryItem = {
-  version?: 2;
   id: string;
   name: string;
   title: string;
@@ -17,27 +15,18 @@ export type LibraryItem = {
   mediaType: string;
   savedAt?: number;
   viewedAt?: number;
-  postPreview?: NormalizedPost;
 };
 
 const SAVED_KEY = 'redalt.savedPosts';
 const HISTORY_KEY = 'redalt.watchHistory';
 const HISTORY_LIMIT = 250;
-export const LIBRARY_UPDATE_EVENT = 'redalt-library-update';
-export type LibraryUpdateDetail = { kind: 'saved' | 'history' };
-let savedItemsCache: LibraryItem[] | null = null;
 
-function notifyLibraryUpdate(key: string): void {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent<LibraryUpdateDetail>(LIBRARY_UPDATE_EVENT, {
-      detail: { kind: key === SAVED_KEY ? 'saved' : 'history' },
-    }));
-  }
+function isBrowser(): boolean {
+  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 }
 
 function mapPostToItem(post: NormalizedPost): LibraryItem {
   return {
-    version: 2,
     id: post.id,
     name: post.name,
     title: post.title,
@@ -50,10 +39,6 @@ function mapPostToItem(post: NormalizedPost): LibraryItem {
     numComments: post.numComments,
     isNsfw: post.isNsfw,
     mediaType: post.media.type,
-    postPreview: {
-      ...post,
-      selfText: post.selfText.slice(0, 2_000),
-    },
   };
 }
 
@@ -86,29 +71,27 @@ function parseItems(raw: string | null): LibraryItem[] {
 }
 
 function readItems(key: string): LibraryItem[] {
-  if (key === SAVED_KEY && savedItemsCache) return [...savedItemsCache];
-  return parseItems(readStorageItem('local', key));
+  if (!isBrowser()) {
+    return [];
+  }
+
+  return parseItems(window.localStorage.getItem(key));
 }
 
 function writeItems(key: string, items: LibraryItem[]): void {
-  if (key === SAVED_KEY) savedItemsCache = [...items];
-  writeStorageItem('local', key, JSON.stringify(items));
-  notifyLibraryUpdate(key);
+  if (!isBrowser()) {
+    return;
+  }
+
+  window.localStorage.setItem(key, JSON.stringify(items));
 }
 
 export function getSavedPosts(): LibraryItem[] {
-  const items = readItems(SAVED_KEY).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
-  savedItemsCache = [...items];
-  return items;
+  return readItems(SAVED_KEY).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
 }
 
 export function isPostSaved(postId: string): boolean {
-  if (!savedItemsCache) savedItemsCache = parseItems(readStorageItem('local', SAVED_KEY));
-  return savedItemsCache.some((item) => item.id === postId);
-}
-
-export function invalidateSavedPostsCache(): void {
-  savedItemsCache = null;
+  return getSavedPosts().some((item) => item.id === postId);
 }
 
 export function toggleSavedPost(post: NormalizedPost): boolean {

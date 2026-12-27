@@ -57,7 +57,7 @@ export function SearchPage() {
   const includeNsfw = searchParams.get('nsfw') !== '0';
   const mediaFilter = getValidatedMediaFilter(searchParams.get('media'));
   const {
-    settings: { cardMode, fallbackMediaSource, redditApiSource },
+    settings: { cardMode, fallbackMediaSource },
   } = useUiSettings();
 
   const [posts, setPosts] = useState<RedditPostData[]>([]);
@@ -70,7 +70,7 @@ export function SearchPage() {
   const [subredditLimit, setSubredditLimit] = useState(DEFAULT_SUBREDDIT_LIMIT);
   const [userLimit, setUserLimit] = useState(DEFAULT_USER_LIMIT);
   const prevSearchKeyRef = useRef<string | null>(null);
-  const searchKey = `${query}|${sort}|${topTimeRange}|${subredditScope}|${includeNsfw}|${fallbackMediaSource}|${redditApiSource}`;
+  const searchKey = `${query}|${sort}|${topTimeRange}|${subredditScope}|${includeNsfw}|${fallbackMediaSource}`;
 
   useEffect(() => {
     let ignore = false;
@@ -167,7 +167,6 @@ export function SearchPage() {
     userLimit,
     searchKey,
     fallbackMediaSource,
-    redditApiSource,
   ]);
 
   const normalizedPosts = useMemo(
@@ -281,10 +280,10 @@ export function SearchPage() {
           <h3>Subreddits</h3>
           <div className="search-chip-list">
             {subreddits.map((subreddit) => (
-              <article key={subreddit.name} className="search-chip-card">
+              <Link key={subreddit.name} to={`/r/${subreddit.name}`} className="search-chip-card">
                 {subreddit.iconUrl && <img src={subreddit.iconUrl} alt="" loading="lazy" />}
-                <div className="search-chip-content">
-                  <strong><Link to={`/r/${subreddit.name}`}>r/{subreddit.name}</Link></strong>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <strong>r/{subreddit.name}</strong>
                   <p>{subreddit.title}</p>
                   <span>{subreddit.subscribers.toLocaleString()} members{` ${subreddit.isNsfw ? '· NSFW' : ''}`}</span>
                 </div>
@@ -292,12 +291,26 @@ export function SearchPage() {
                   type="button"
                   aria-label={`Add r/${subreddit.name} to custom feed`}
                   title="Add to custom feed"
-                  className="search-chip-add"
-                  onClick={() => addCustomFeedSubreddit(subreddit.name)}
+                  style={{
+                    marginLeft: 'auto',
+                    padding: '0',
+                    fontSize: '1.25rem',
+                    lineHeight: 1,
+                    minHeight: '32px',
+                    minWidth: '32px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: '50%'
+                  }}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    addCustomFeedSubreddit(subreddit.name);
+                  }}
                 >
                   +
                 </button>
-              </article>
+              </Link>
             ))}
           </div>
           {canLoadMoreSubreddits && (
@@ -349,9 +362,9 @@ export function SearchPage() {
           <h3>Posts</h3>
           <div className="post-list" style={{ '--post-columns': 1 } as CSSProperties}>
             {normalizedPosts.map((post) => (
-              <div key={post.name}>
+              <article key={post.name}>
                 <PostCard post={post} cardMode={cardMode} />
-              </div>
+              </article>
             ))}
           </div>
           {canLoadMorePosts && (

@@ -1,79 +1,40 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { GalleryItem } from '../../types/reddit';
-import { MediaShell } from './MediaShell';
-import { VideoMedia } from './VideoMedia';
 
 type GalleryCarouselProps = {
   items: GalleryItem[];
   title: string;
-  active?: boolean;
 };
 
-export function GalleryCarousel({ items, title, active: galleryActive }: GalleryCarouselProps) {
+export function GalleryCarousel({ items, title }: GalleryCarouselProps) {
   const [index, setIndex] = useState(0);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
 
-  const boundedIndex = items.length === 0 ? 0 : Math.min(index, items.length - 1);
+  const boundedIndex = useMemo(() => {
+    if (items.length === 0) {
+      return 0;
+    }
 
-  useEffect(() => {
-    setIndex((current) => (items.length === 0 ? 0 : Math.min(current, items.length - 1)));
-  }, [items.length]);
+    const clamped = Math.min(index, items.length - 1);
 
-  useEffect(() => setStatus('loading'), [boundedIndex]);
+    if (clamped !== index) {
+      setIndex(clamped);
+    }
+
+    return clamped;
+  }, [index, items.length]);
 
   if (items.length === 0) {
     return null;
   }
 
   const active = items[boundedIndex];
-  const srcSet = active.type === 'image'
-    ? active.sources?.map((source) => `${source.url} ${source.width}w`).join(', ')
-    : undefined;
-  const imageHasDimensions = active.type === 'image' && Boolean(active.width && active.height);
+  const hasDimensions = typeof active.width === 'number' && typeof active.height === 'number' && active.width > 0 && active.height > 0;
 
   return (
-    <div className="gallery-block">
-      <MediaShell
-        width={active.width}
-        height={active.height}
-        natural={!imageHasDimensions && active.type === 'image'}
-        className="gallery"
-        status={active.type === 'video' ? 'ready' : status}
-        sourceUrl={active.type === 'video' ? active.sourceUrl : active.url}
-      >
-        {active.type === 'video' ? (
-          <VideoMedia
-            key={active.id}
-            sourceUrl={active.sourceUrl}
-            hlsUrl={active.hlsUrl}
-            mimeType={active.mimeType}
-            posterUrl={active.posterUrl}
-            isGif={active.isGif}
-            title={title}
-            showSourceLink={false}
-            width={active.width}
-            height={active.height}
-            active={galleryActive}
-            inline
-          />
-        ) : (
-          <img
-            key={active.id}
-            className={`post-image${imageHasDimensions ? '' : ' post-image-natural'}`}
-            src={active.url}
-            srcSet={srcSet || undefined}
-            sizes="(max-width: 900px) 100vw, 50vw"
-            alt={`${title} (${boundedIndex + 1}/${items.length})`}
-            width={imageHasDimensions ? active.width : undefined}
-            height={imageHasDimensions ? active.height : undefined}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onLoad={() => setStatus('ready')}
-            onError={() => setStatus('error')}
-          />
-        )}
-        {items.length > 1 && <div className="gallery-controls">
+    <div className="media-block gallery" style={hasDimensions ? { aspectRatio: `${active.width} / ${active.height}`, maxHeight: '80vh' } : { aspectRatio: '16 / 9', maxHeight: '520px' }}>
+      <img className="post-image" src={active.url} alt={`${title} (${boundedIndex + 1}/${items.length})`} loading="lazy" />
+      {items.length > 1 && (
+        <div className="gallery-controls">
           <button
             type="button"
             className="gallery-nav gallery-nav-prev"
@@ -101,12 +62,6 @@ export function GalleryCarousel({ items, title, active: galleryActive }: Gallery
           >
             →
           </button>
-        </div>}
-      </MediaShell>
-      {(active.caption || active.outboundUrl) && (
-        <div className="gallery-caption">
-          {active.caption && <span>{active.caption}</span>}
-          {active.outboundUrl && <a href={active.outboundUrl} target="_blank" rel="noreferrer">Open item</a>}
         </div>
       )}
     </div>

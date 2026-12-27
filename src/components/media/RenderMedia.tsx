@@ -1,4 +1,3 @@
-import { memo } from 'react';
 import type { NormalizedPost } from '../../types/reddit';
 import { ExternalEmbed } from './ExternalEmbed';
 import { GalleryCarousel } from './GalleryCarousel';
@@ -10,11 +9,9 @@ type RenderMediaProps = {
   post: NormalizedPost;
   expanded?: boolean;
   mode?: 'default' | 'shorts';
-  active?: boolean;
-  nearby?: boolean;
 };
 
-export const RenderMedia = memo(function RenderMedia({ post, expanded = false, mode = 'default', active, nearby }: RenderMediaProps) {
+export function RenderMedia({ post, expanded = false, mode = 'default' }: RenderMediaProps) {
   const { media } = post;
   const isShorts = mode === 'shorts';
 
@@ -23,11 +20,11 @@ export const RenderMedia = memo(function RenderMedia({ post, expanded = false, m
   }
 
   if (media.type === 'image') {
-    return <ImageMedia url={media.url} alt={post.title} width={media.width} height={media.height} sources={media.sources} />;
+    return <ImageMedia url={media.url} alt={post.title} width={media.width} height={media.height} />;
   }
 
   if (media.type === 'gallery') {
-    return <GalleryCarousel items={media.items} title={post.title} active={active} />;
+    return <GalleryCarousel items={media.items} title={post.title} />;
   }
 
   if (media.type === 'video') {
@@ -35,15 +32,8 @@ export const RenderMedia = memo(function RenderMedia({ post, expanded = false, m
       <VideoMedia
         sourceUrl={media.sourceUrl}
         hlsUrl={media.hlsUrl}
-        mimeType={media.mimeType}
-        posterUrl={media.posterUrl}
-        isGif={media.isGif}
         title={post.title}
         showSourceLink={!isShorts}
-        width={media.width}
-        height={media.height}
-        active={active}
-        nearby={nearby}
       />
     );
   }
@@ -59,8 +49,6 @@ export const RenderMedia = memo(function RenderMedia({ post, expanded = false, m
         embedWidth={media.embedWidth}
         embedHeight={media.embedHeight}
         showOutboundLink={!isShorts}
-        active={active}
-        nearby={nearby}
       />
     );
   }
@@ -76,4 +64,4 @@ export const RenderMedia = memo(function RenderMedia({ post, expanded = false, m
       </a>
     </div>
   );
-});
+}

@@ -1,18 +1,13 @@
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { LoadMoreButton, LoadMoreRecovery } from '../components/LoadMoreButton';
-import { SortControls } from '../components/SortControls';
+import { LoadMoreButton } from '../components/LoadMoreButton';
 import { PostCard } from '../components/PostCard';
 import { ShortsFeed } from '../components/ShortsFeed';
 import { StateView } from '../components/StateView';
-import { readStorageItem, removeStorageItem } from '../lib/browserStorage';
 import { getValidatedListingSort, getValidatedTopTimeRange, isMediaPost } from '../lib/feedUtils';
 import {
   fetchSubredditListing,
   type FetchListingOptions,
-  type ListingSort,
-  prefetchPostDetail,
-  type TopTimeRange,
 } from '../lib/redditApi';
 import { useUiSettings } from '../lib/uiSettings';
 import { useNearEndLoadMore, usePostListingFeed } from '../lib/usePostListingFeed';
@@ -27,7 +22,7 @@ function getSubredditRestoreFlagKey(name: string): string {
 
 export function SubredditPage() {
   const {
-    settings: { columns, videoFeedMode, cardMode, loadMoreMode, fallbackMediaSource, redditApiSource },
+    settings: { columns, videoFeedMode, cardMode, loadMoreMode, fallbackMediaSource },
   } = useUiSettings();
   const navigate = useNavigate();
   const { name = 'mildlyinfuriating' } = useParams();
@@ -45,27 +40,6 @@ export function SubredditPage() {
       }),
     [name, sort, topTimeRange],
   );
-
-  const onSortChange = (nextSort: ListingSort) => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('sort', nextSort);
-
-    if (nextSort !== 'top') {
-      nextParams.delete('t');
-    } else if (!nextParams.get('t')) {
-      nextParams.set('t', 'day');
-    }
-
-    setSearchParams(nextParams);
-  };
-
-  const onTopTimeRangeChange = (nextRange: TopTimeRange) => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('sort', 'top');
-    nextParams.set('t', nextRange);
-    setSearchParams(nextParams);
-  };
-
   const {
     normalizedPosts,
     after,
@@ -73,12 +47,9 @@ export function SubredditPage() {
     loadingMore,
     error,
     loadMoreError,
-    loadMoreRetryAt,
     loadMore,
-    retryLoadMore,
-    retry,
   } = usePostListingFeed({
-    sourceKey: `${name}:${sort}:${topTimeRange}:${fallbackMediaSource}:${redditApiSource}`,
+    sourceKey: `${name}:${sort}:${topTimeRange}:${fallbackMediaSource}`,
     fetchPage,
     videoFeedMode,
     initialErrorMessage: 'Unable to load subreddit.',
@@ -137,7 +108,7 @@ export function SubredditPage() {
   const { nearEndRef, triggerIndex } = useNearEndLoadMore({
     after,
     loadingMore,
-    disabled: videoFeedMode || loadMoreMode === 'button' || Boolean(loadMoreError),
+    disabled: videoFeedMode || loadMoreMode === 'button',
     itemCount: visiblePosts.length,
     loadMore,
   });
@@ -181,20 +152,6 @@ export function SubredditPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [videoFeedMode, visiblePosts, focusedPostIndex, navigate]);
 
-  // Keyboard users get the same instant-open path as pointer users: focusing a
-  // card with j/k starts the detail request so Enter renders without waiting.
-  useEffect(() => {
-    if (videoFeedMode || focusedPostIndex < 0) {
-      return;
-    }
-
-    const post = visiblePosts[focusedPostIndex];
-
-    if (post) {
-      prefetchPostDetail(post.subreddit, post.id);
-    }
-  }, [videoFeedMode, focusedPostIndex, visiblePosts]);
-
   useEffect(() => {
     if (loading || hasRestoredScrollRef.current) {
       return;
@@ -203,12 +160,16 @@ export function SubredditPage() {
     let shouldRestore = false;
     let nextScrollY = 0;
 
-    shouldRestore = readStorageItem('session', getSubredditRestoreFlagKey(name)) === '1';
+    try {
+      shouldRestore = sessionStorage.getItem(getSubredditRestoreFlagKey(name)) === '1';
 
-    if (shouldRestore) {
-      const raw = readStorageItem('session', getSubredditScrollKey(name));
-      const parsed = raw ? Number(raw) : 0;
-      nextScrollY = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      if (shouldRestore) {
+        const raw = sessionStorage.getItem(getSubredditScrollKey(name));
+        const parsed = raw ? Number(raw) : 0;
+        nextScrollY = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      }
+    } catch {
+      shouldRestore = false;
     }
 
     if (!shouldRestore) {
@@ -222,7 +183,11 @@ export function SubredditPage() {
       window.scrollTo({ top: nextScrollY, behavior: 'auto' });
     });
 
-    removeStorageItem('session', getSubredditRestoreFlagKey(name));
+    try {
+      sessionStorage.removeItem(getSubredditRestoreFlagKey(name));
+    } catch {
+      // Ignore storage failures.
+    }
   }, [loading, name]);
 
   const onFlairChange = (nextFlair: string) => {
@@ -237,87 +202,40 @@ export function SubredditPage() {
     setSearchParams(nextParams);
   };
 
-  if (loading && normalizedPosts.length === 0) {
+  if (loading) {
     return <StateView kind="loading" />;
   }
 
-  if (error && normalizedPosts.length === 0) {
-    return (
-      <StateView
-        kind="error"
-        message="Posts are temporarily unavailable."
-        detail={error}
-        actionLabel="Try again"
-        onAction={retry}
-        alternateActionLabel="Open on Reddit"
-        alternateActionHref={`https://www.reddit.com/r/${encodeURIComponent(name)}/`}
-      />
-    );
+  if (error) {
+    return <StateView kind="error" message={error} />;
   }
-
-  const showRefreshError = Boolean(error) && normalizedPosts.length > 0;
 
   if (visiblePosts.length === 0) {
     return (
-      <section>
-        <StateView
-          kind="empty"
-          message={
-            videoFeedMode
-              ? 'No media posts found in the pages checked for this subreddit.'
-              : selectedFlair !== 'all'
-                ? `No loaded posts use the “${selectedFlair}” flair.`
-                : 'This subreddit has no visible posts.'
-          }
-        />
-        {after && (
-          <div>
-            {loadMoreError ? (
-              <LoadMoreRecovery message={loadMoreError} loading={loadingMore} onRetry={retryLoadMore} retryAt={loadMoreRetryAt} />
-            ) : (
-              <LoadMoreButton loading={loadingMore} onClick={loadMore}>
-                Check more posts
-              </LoadMoreButton>
-            )}
-          </div>
-        )}
-      </section>
+      <StateView
+        kind="empty"
+        message={videoFeedMode ? 'No media posts found for this subreddit.' : 'This subreddit has no visible posts.'}
+      />
     );
   }
 
   return (
     <section>
-      {showRefreshError && (
-        <div className="feed-refresh-error" role="alert">
-          <span>Could not refresh posts: {error}</span>
-          <button type="button" className="state-action state-action-primary" onClick={retry}>
-            Try again
-          </button>
-        </div>
-      )}
       {!videoFeedMode && (
         <>
           <h2>/r/{name}</h2>
-          <div className="feed-toolbar">
-            <SortControls
-              sort={sort}
-              topTimeRange={topTimeRange}
-              onSortChange={onSortChange}
-              onTopTimeRangeChange={onTopTimeRangeChange}
-            />
-            <div className="sort-controls" role="group" aria-label="Flair filter">
-              <label>
-                Flair
-                <select value={selectedFlair} onChange={(event) => onFlairChange(event.target.value)}>
-                  <option value="all">All flairs</option>
-                  {availableFlairs.map((flair) => (
-                    <option key={flair} value={flair}>
-                      {flair}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+          <div className="sort-controls" role="group" aria-label="Flair filter">
+            <label>
+              Flair
+              <select value={selectedFlair} onChange={(event) => onFlairChange(event.target.value)}>
+                <option value="all">All flairs</option>
+                {availableFlairs.map((flair) => (
+                  <option key={flair} value={flair}>
+                    {flair}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </>
       )}
@@ -326,15 +244,12 @@ export function SubredditPage() {
           posts={visiblePosts}
           hasMore={Boolean(after)}
           loadingMore={loadingMore}
-          loadMoreError={loadMoreError}
-          loadMoreRetryAt={loadMoreRetryAt}
           onNearEnd={loadMore}
-          onRetryLoadMore={retryLoadMore}
         />
       ) : (
         <div className="post-list" style={{ '--post-columns': columns } as CSSProperties}>
           {visiblePosts.map((post, index) => (
-            <div
+            <article
               key={post.name}
               ref={(el) => {
                 if (el) postRefs.current.set(post.name, el);
@@ -344,20 +259,17 @@ export function SubredditPage() {
             >
               {index === triggerIndex && after && <div ref={nearEndRef} className="near-end-trigger" />}
               <PostCard post={post} cardMode={cardMode} />
-            </div>
+            </article>
           ))}
         </div>
       )}
 
       {after && !videoFeedMode && (
         <div>
-          {loadMoreError ? (
-            <LoadMoreRecovery message={loadMoreError} loading={loadingMore} onRetry={retryLoadMore} retryAt={loadMoreRetryAt} />
-          ) : (
-            <LoadMoreButton loading={loadingMore} onClick={loadMore}>
-              Load more
-            </LoadMoreButton>
-          )}
+          <LoadMoreButton loading={loadingMore} onClick={loadMore}>
+            Load more
+          </LoadMoreButton>
+          {loadMoreError && <p className="meta">{loadMoreError}</p>}
         </div>
       )}
     </section>

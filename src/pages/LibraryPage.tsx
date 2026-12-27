@@ -1,17 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { StateView } from '../components/StateView';
-import { PostActions } from '../components/post/PostActions';
-import { PostHeader } from '../components/post/PostHeader';
-import { useOpenInNewTab } from '../lib/uiSettings';
+import { useUiSettings } from '../lib/uiSettings';
 import {
   clearSavedPosts,
   clearWatchHistory,
   getSavedPosts,
   getWatchHistory,
-  invalidateSavedPostsCache,
   removeSavedPost,
-  LIBRARY_UPDATE_EVENT,
   type LibraryItem,
 } from '../lib/localLibrary';
 import type { NormalizedPost } from '../types/reddit';
@@ -19,6 +15,10 @@ import type { NormalizedPost } from '../types/reddit';
 type LibraryPageProps = {
   mode: 'saved' | 'history';
 };
+
+function formatTimestamp(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleString();
+}
 
 function formatRecordedAt(item: LibraryItem, mode: 'saved' | 'history'): string {
   const stamp = mode === 'saved' ? item.savedAt : item.viewedAt;
@@ -31,8 +31,6 @@ function formatRecordedAt(item: LibraryItem, mode: 'saved' | 'history'): string 
 }
 
 function getFallbackPost(item: LibraryItem): NormalizedPost {
-  if (item.postPreview) return item.postPreview;
-
   return {
     id: item.id,
     name: item.name,
@@ -51,10 +49,10 @@ function getFallbackPost(item: LibraryItem): NormalizedPost {
 }
 
 export function LibraryPage({ mode }: LibraryPageProps) {
-  const navigate = useNavigate();
-  const openInNewTab = useOpenInNewTab();
+  const {
+    settings: { openInNewTab },
+  } = useUiSettings();
   const [items, setItems] = useState<LibraryItem[]>([]);
-  const [confirmClear, setConfirmClear] = useState(false);
 
   const refresh = useCallback(() => {
     setItems(mode === 'saved' ? getSavedPosts() : getWatchHistory());
@@ -64,27 +62,17 @@ export function LibraryPage({ mode }: LibraryPageProps) {
     refresh();
 
     const onStorage = () => {
-      invalidateSavedPostsCache();
       refresh();
     };
 
-    const onLibraryUpdate = () => refresh();
-
     window.addEventListener('storage', onStorage);
-    window.addEventListener(LIBRARY_UPDATE_EVENT, onLibraryUpdate);
 
     return () => {
       window.removeEventListener('storage', onStorage);
-      window.removeEventListener(LIBRARY_UPDATE_EVENT, onLibraryUpdate);
     };
   }, [refresh]);
 
   const clearAll = () => {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      return;
-    }
-
     if (mode === 'saved') {
       clearSavedPosts();
     } else {
@@ -92,65 +80,75 @@ export function LibraryPage({ mode }: LibraryPageProps) {
     }
 
     refresh();
-    setConfirmClear(false);
   };
 
   const title = mode === 'saved' ? 'Saved posts' : 'Watch history';
 
+  if (items.length === 0) {
+    return <StateView kind="empty" message={`No ${mode} posts yet.`} />;
+  }
+
   return (
     <section className="library-page">
-      <div className="library-nav-tabs">
-        <Link to="/saved" className={`library-tab${mode === 'saved' ? ' library-tab-active' : ''}`}>
-          Saved Posts
-        </Link>
-        <Link to="/history" className={`library-tab${mode === 'history' ? ' library-tab-active' : ''}`}>
-          Viewing History
-        </Link>
-      </div>
-
       <div className="library-header">
-        <h2>{title} ({items.length})</h2>
-        {items.length > 0 && (
-          <button type="button" className="load-more" onClick={clearAll} onBlur={() => setConfirmClear(false)}>
-            {confirmClear ? `Confirm clear ${items.length}` : 'Clear all'}
-          </button>
-        )}
+        <h2>{title}</h2>
+        <button type="button" className="load-more" onClick={clearAll}>
+          Clear all
+        </button>
       </div>
 
-      {items.length === 0 ? (
-        <StateView
-          kind="empty"
-          message={`No ${mode} posts yet.`}
-          detail={mode === 'saved' ? 'Save posts from any feed to read them later.' : 'Posts you open will automatically appear in your reading history.'}
-          actionLabel="Discover popular posts"
-          onAction={() => navigate('/')}
-        />
-      ) : (
-        <div className="library-list">
-          {items.map((item) => (
-            <article key={item.id} className="library-item">
-              <PostHeader post={getFallbackPost(item)} headingLevel={3} showSubreddit openInNewTab={openInNewTab} />
-              <p className="library-recorded-at">{mode === 'saved' ? 'Saved' : 'Viewed'}: {formatRecordedAt(item, mode)}</p>
+      <div className="library-list">
+        {items.map((item) => (
+          <article key={item.id} className="library-item">
+            <h3>
+              <Link
+                to={`/r/${item.subreddit}/comments/${item.id}`}
+                state={{ fallbackPost: getFallbackPost(item) }}
+                target={openInNewTab ? '_blank' : undefined}
+                rel={openInNewTab ? 'noopener noreferrer' : undefined}
+              >
+                {item.title}
+              </Link>
+            </h3>
+            <p className="meta">
+              <Link to={`/u/${item.author}`}>u/{item.author}</Link> · r/{item.subreddit} · {item.score} points ·{' '}
+              {item.numComments} comments · {formatTimestamp(item.createdUtc)}
+              {item.isNsfw ? ' · NSFW' : ''}
+            </p>
+            <p className="meta">{mode === 'saved' ? 'Saved' : 'Viewed'}: {formatRecordedAt(item, mode)}</p>
 
-              <PostActions post={getFallbackPost(item)} openInNewTab={openInNewTab} />
+            <div className="post-actions">
+              <Link
+                className="post-action-button"
+                to={`/r/${item.subreddit}/comments/${item.id}`}
+                state={{ fallbackPost: getFallbackPost(item) }}
+                target={openInNewTab ? '_blank' : undefined}
+                rel={openInNewTab ? 'noopener noreferrer' : undefined}
+              >
+                Open in RedAlt
+              </Link>
+              <a className="post-action-button" href={`https://www.reddit.com${item.permalink}`} target="_blank" rel="noreferrer">
+                Open on Reddit
+              </a>
+              <a className="post-action-button" href={item.outboundUrl} target="_blank" rel="noreferrer">
+                Open source
+              </a>
               {mode === 'saved' && (
-                <div className="library-item-manage">
-                  <button
-                    type="button"
-                    className="post-action-button library-remove-button"
-                    onClick={() => {
-                      removeSavedPost(item.id);
-                      refresh();
-                    }}
-                  >
-                    Remove
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="post-action-button"
+                  onClick={() => {
+                    removeSavedPost(item.id);
+                    refresh();
+                  }}
+                >
+                  Remove
+                </button>
               )}
-            </article>
-          ))}
-        </div>
-      )}
+            </div>
+          </article>
+        ))}
+      </div>
     </section>
   );
 }
