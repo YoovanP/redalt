@@ -24,8 +24,6 @@ const QUICK_SUBREDDITS = [
   'AskReddit',
 ];
 
-export const OPEN_SETTINGS_EVENT = 'redalt-open-settings';
-
 function currentSubreddit(pathname: string): string {
   const match = pathname.match(/^\/r\/([^/]+)/i);
   return match?.[1] ?? '';
@@ -140,6 +138,7 @@ function AppLayout() {
   const [apiStatus, setApiStatus] = useState<{ level: 'warn' | 'error'; message: string } | null>(null);
   const [query, setQuery] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const {
     settings: { persistentHeader, videoFeedMode },
     updateSettings,
@@ -232,7 +231,7 @@ function AppLayout() {
             </label>
           )}
           <SubredditSwitcher initialSubreddit={subreddit} />
-          <FeedSettings />
+          <FeedSettings open={settingsOpen} onOpenChange={setSettingsOpen} />
         </div>
       </header>
 
@@ -301,7 +300,9 @@ function AppLayout() {
         <button
           type="button"
           className="bottom-nav-item"
-          onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_EVENT))}
+          aria-expanded={settingsOpen}
+          aria-controls="feed-settings-panel"
+          onClick={() => setSettingsOpen((value) => !value)}
         >
           <SettingsIcon />
           <span>Settings</span>

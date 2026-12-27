@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import type { ListingSort, TopTimeRange } from '../lib/redditApi';
 import { SortControls } from './SortControls';
@@ -32,12 +32,19 @@ function supportsSortControls(pathname: string): boolean {
   return /^\/r\/[^/]+\/?$/i.test(pathname) || /^\/(?:u|user)\/[^/]+\/?$/i.test(pathname);
 }
 
-export function FeedSettings() {
+type FeedSettingsProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+};
+
+export function FeedSettings({ open, onOpenChange }: FeedSettingsProps) {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { settings, updateSettings } = useUiSettings();
-  const [open, setOpen] = useState(false);
+  const setOpen = onOpenChange;
   const rootRef = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
   const sort = getValidatedSort(searchParams.get('sort'));
   const topTimeRange = getValidatedTopTimeRange(searchParams.get('t'));
   const canSort = supportsSortControls(location.pathname);
@@ -63,47 +70,72 @@ export function FeedSettings() {
   };
 
   useEffect(() => {
+    setOpen(false);
+  }, [location.pathname, setOpen]);
+
+  useEffect(() => {
     if (!open) {
       return;
     }
 
+    lastFocusedRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusFrame = window.requestAnimationFrame(() => panelRef.current?.focus());
+
     const onPointerDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target as Node | null;
+      const element = target instanceof Element ? target : null;
+
+      // The mobile bottom-nav Settings button toggles the panel itself.
+      if (element?.closest('.bottom-nav button')) {
+        return;
+      }
 
       if (target && rootRef.current && !rootRef.current.contains(target)) {
         setOpen(false);
       }
     };
 
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        lastFocusedRef.current?.focus();
+      }
+    };
+
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('touchstart', onPointerDown, { passive: true });
+    document.addEventListener('keydown', onKeyDown);
 
     return () => {
+      window.cancelAnimationFrame(focusFrame);
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open]);
-
-  useEffect(() => {
-    const onOpenSettings = () => setOpen(true);
-    window.addEventListener('redalt-open-settings', onOpenSettings);
-    return () => window.removeEventListener('redalt-open-settings', onOpenSettings);
-  }, []);
+  }, [open, setOpen]);
 
   return (
     <section ref={rootRef} className="feed-settings-menu">
       <button
         type="button"
         className="menu-toggle"
+        aria-controls="feed-settings-panel"
         aria-label="Open feed settings"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setOpen(!open)}
       >
         ☰
       </button>
 
       {open && (
-        <div className="feed-settings-panel">
+        <div
+          ref={panelRef}
+          id="feed-settings-panel"
+          className="feed-settings-panel"
+          role="dialog"
+          aria-label="Feed settings"
+          tabIndex={-1}
+        >
           <ThemeSwitcher />
 
           {canSort && (

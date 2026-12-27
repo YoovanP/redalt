@@ -671,7 +671,7 @@ input:focus, select:focus {
 .feed-settings-menu {
   display: inline-flex;
   position: relative;
-  z-index: 30;
+  z-index: 45;
 }
 
 .menu-toggle {
@@ -722,10 +722,16 @@ input:focus, select:focus {
 .feed-settings-panel {
   position: absolute;
   top: calc(100% + 0.5rem);
-  left: 0;
+  right: 0;
+  left: auto;
   z-index: 80;
-  width: min(380px, 94vw);
+  width: min(380px, calc(100vw - 2rem));
+  max-height: calc(100vh - 6rem);
+  max-height: calc(100dvh - 6rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.8rem;
   background: linear-gradient(135deg, var(--panel) 0%, color-mix(in srgb, var(--panel) 96%, var(--link) 4%));
   border: 2px solid var(--panel-border);
@@ -747,8 +753,14 @@ input:focus, select:focus {
   }
 }
 
+.feed-settings-panel > * {
+  min-width: 0;
+}
+
 .feed-settings-panel label {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
@@ -770,7 +782,14 @@ input:focus, select:focus {
   accent-color: var(--link);
 }
 
+.feed-settings-panel:focus {
+  outline: none;
+}
+
 .feed-settings-panel select {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
   border: 2px solid var(--input-border);
   background: linear-gradient(135deg, var(--input-bg) 0%, color-mix(in srgb, var(--input-bg) 96%, var(--link) 4%));
   color: var(--text);
@@ -2499,7 +2518,9 @@ article[data-focused='true'] > .post-card {
 }
 
 .topbar-search input {
-  width: min(520px, 100%);
+  width: 100%;
+  max-width: 520px;
+  min-width: 0;
   padding: 0.5rem 0.9rem;
   border-radius: 8px;
   border: 1px solid var(--input-border);
@@ -2579,6 +2600,37 @@ article[data-focused='true'] > .post-card {
   font-size: 0.88rem;
   padding: 0.4rem 0.75rem;
 }
+
+.sidebar,
+.sidebar-communities,
+.sidebar .custom-feed,
+.sidebar .custom-feed-form,
+.sidebar .custom-feed-actions,
+.sidebar .custom-feed-input-row {
+  min-width: 0;
+}
+
+.sidebar .custom-feed {
+  width: 100%;
+  max-width: 100%;
+}
+
+.sidebar .custom-feed-input-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.sidebar .custom-feed-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.5rem 0.55rem;
+}
+
+.sidebar .custom-feed-form button {
+  min-width: 0;
+  padding: 0.5rem 0.45rem;
+  font-size: 0.82rem;
+}
+
 
 .shell-main {
   flex: 1;
@@ -2913,6 +2965,20 @@ a.trending-card-stat:hover {
   .topbar-controls .subreddit-form,
   .feed-settings-menu .menu-toggle {
     display: none;
+  }
+
+  .feed-settings-panel {
+    position: fixed;
+    top: auto;
+    right: 0.75rem;
+    left: 0.75rem;
+    bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: none;
+    max-height: calc(100vh - 9.25rem - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 9.25rem - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .mobile-menu-button {

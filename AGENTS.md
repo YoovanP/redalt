@@ -40,3 +40,12 @@ Interpret creatively and make unexpected choices that feel genuinely designed fo
 **IMPORTANT**: Match implementation complexity to the aesthetic vision. Maximalist designs need elaborate code with extensive animations and effects. Minimalist or refined designs need restraint, precision, and careful attention to spacing, typography, and subtle details. Elegance comes from executing the vision well.
 
 Remember: Codex is capable of extraordinary creative work. Don't hold back, show what can truly be created when thinking outside the box and committing fully to a distinctive vision.
+
+## Mandatory review agents for UI and app changes
+
+Every frontend/UI change (layout, CSS, components, responsive behavior, navigation, or visual redesign) must be reviewed by independent review subagents before the work is reported as done or pushed:
+
+1. Spawn at least two review subagents from different model providers (for example one DeepSeek and one Mistral reviewer) with the task of reviewing the diff, the affected components/CSS, and the live or local result if available.
+2. Reviewers must check: clipped or overflowing elements, overlap between sidebar/header/panels/content, desktop and mobile breakpoints (including 360px, 900px, and wide desktop), panel/drawer positioning and stacking, scrolling/touch behavior, accessible hit targets, and that no existing feature or route was removed.
+3. Reviewers must report concrete defects with file/line references and reproduction details. Fix every valid finding, re-run the typecheck/build/tests, and ask a reviewer to confirm the fix before committing or pushing.
+4. Never push UI changes without completing this review pass. If no review agents are available, stop and tell the user instead of silently skipping the review.
