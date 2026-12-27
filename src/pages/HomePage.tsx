@@ -1,35 +1,147 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { readCustomFeedSubreddits } from '../lib/customFeed';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { normalizePost } from '../lib/normalizePost';
-import { fetchSubredditListing } from '../lib/redditApi';
+import { fetchSubredditListing, type ListingSort, type TopTimeRange } from '../lib/redditApi';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 import { RenderMedia } from '../components/media/RenderMedia';
 import { useUiSettings } from '../lib/uiSettings';
 import { useNearEndLoadMore } from '../lib/usePostListingFeed';
+import { isPostSaved, toggleSavedPost } from '../lib/localLibrary';
 import type { NormalizedPost } from '../types/reddit';
 
-const QUICK_SUBREDDITS = [
-  'mildlyinfuriating',
-  'pics',
-  'videos',
-  'todayilearned',
-  'technology',
-  'worldnews',
-  'funny',
-  'AskReddit',
+type MediaFilter = 'all' | 'images' | 'videos' | 'text';
+
+const SORT_TABS: Array<{ value: ListingSort; label: string }> = [
+  { value: 'hot', label: 'Hot' },
+  { value: 'new', label: 'New' },
+  { value: 'top', label: 'Top' },
 ];
 
-function getRecentSubreddits(): string[] {
-  return readCustomFeedSubreddits().slice(0, 4);
+const TIME_RANGES: Array<{ value: TopTimeRange; label: string }> = [
+  { value: 'hour', label: 'Past hour' },
+  { value: 'day', label: 'Past 24 hours' },
+  { value: 'week', label: 'Past week' },
+  { value: 'month', label: 'Past month' },
+  { value: 'year', label: 'Past year' },
+  { value: 'all', label: 'All time' },
+];
+
+const MEDIA_FILTERS: Array<{ value: MediaFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'images', label: 'Images' },
+  { value: 'videos', label: 'Videos' },
+  { value: 'text', label: 'Text' },
+];
+
+function matchesFilter(post: NormalizedPost, filter: MediaFilter): boolean {
+  if (filter === 'all') {
+    return true;
+  }
+  const type = post.media.type;
+  if (filter === 'images') {
+    return type === 'image' || type === 'gallery';
+  }
+  if (filter === 'videos') {
+    return type === 'video' || type === 'external';
+  }
+  return type === 'text' || type === 'link';
+}
+
+function formatTimeAgo(createdUtc: number): string {
+  const seconds = Math.max(1, Math.floor(Date.now() / 1000 - createdUtc));
+  if (seconds < 60) {
+    return `${seconds}s ago`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes}m ago`;
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return `${hours}h ago`;
+  }
+  const days = Math.floor(hours / 24);
+  if (days < 30) {
+    return `${days}d ago`;
+  }
+  const months = Math.floor(days / 30);
+  if (months < 12) {
+    return `${months}mo ago`;
+  }
+  return `${Math.floor(months / 12)}y ago`;
+}
+
+function formatCount(value: number): string {
+  if (value >= 1000) {
+    return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return String(value);
+}
+
+function TrendingCard({ post }: { post: NormalizedPost }) {
+  const [saved, setSaved] = useState(() => isPostSaved(post.id));
+  const detailPath = `/r/${post.subreddit}/comments/${post.id}`;
+  const hasMedia = post.media.type !== 'text' && post.media.type !== 'link';
+  const selfText = post.selfText.trim();
+
+  return (
+    <article className="trending-card">
+      <header className="trending-card-header">
+        <Link to={`/r/${post.subreddit}`} className="trending-card-subreddit">
+          r/{post.subreddit}
+        </Link>
+        <span aria-hidden="true">·</span>
+        <span>{formatTimeAgo(post.createdUtc)}</span>
+        <span aria-hidden="true">·</span>
+        <Link to={`/u/${post.author}`} className="trending-card-author">
+          u/{post.author}
+        </Link>
+      </header>
+      <Link to={detailPath} state={{ fallbackPost: post }} className="trending-card-body">
+        {hasMedia ? (
+          <div className="trending-card-media">
+            <RenderMedia post={post} mode="shorts" />
+          </div>
+        ) : (
+          <div className="trending-card-media trending-card-media-text">
+            <span aria-hidden="true">📄</span>
+          </div>
+        )}
+        <h3 className="trending-card-title">{post.title}</h3>
+        {selfText && (
+          <p className="trending-card-preview">
+            {selfText.length > 180 ? `${selfText.slice(0, 180)}…` : selfText}
+          </p>
+        )}
+      </Link>
+      <footer className="trending-card-actions">
+        <span className="trending-card-stat" title="Score">
+          ↑ {formatCount(post.score)}
+        </span>
+        <Link to={detailPath} className="trending-card-stat" title="Comments">
+          💬 {formatCount(post.numComments)}
+        </Link>
+        <button
+          type="button"
+          className="trending-card-save"
+          aria-pressed={saved}
+          onClick={() => setSaved(toggleSavedPost(post))}
+        >
+          {saved ? '★ Saved' : '☆ Save'}
+        </button>
+      </footer>
+    </article>
+  );
 }
 
 export function HomePage() {
-  const navigate = useNavigate();
-  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<ListingSort>('hot');
+  const [topTimeRange, setTopTimeRange] = useState<TopTimeRange>('day');
+  const [filter, setFilter] = useState<MediaFilter>('all');
   const [trendingPosts, setTrendingPosts] = useState<NormalizedPost[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(true);
-  const [visibleCount, setVisibleCount] = useState(3);
+  const [loadError, setLoadError] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(6);
   const [after, setAfter] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [currentSource, setCurrentSource] = useState<'popular' | 'all'>('popular');
@@ -43,15 +155,17 @@ export function HomePage() {
 
     async function loadTrendingPosts() {
       setTrendingLoading(true);
+      setLoadError(false);
+      setVisibleCount(6);
 
       try {
-        let result = await fetchSubredditListing('popular', { sort: 'hot' });
+        let result = await fetchSubredditListing('popular', { sort, topTimeRange });
         if (!ignore) {
           setCurrentSource('popular');
         }
 
         if (result.posts.length === 0) {
-          result = await fetchSubredditListing('all', { sort: 'hot' });
+          result = await fetchSubredditListing('all', { sort, topTimeRange });
           if (!ignore) {
             setCurrentSource('all');
           }
@@ -63,7 +177,7 @@ export function HomePage() {
         }
       } catch {
         try {
-          const result = await fetchSubredditListing('all', { sort: 'hot' });
+          const result = await fetchSubredditListing('all', { sort, topTimeRange });
           if (!ignore) {
             setCurrentSource('all');
             setTrendingPosts(result.posts.map(normalizePost));
@@ -73,6 +187,7 @@ export function HomePage() {
           if (!ignore) {
             setTrendingPosts([]);
             setAfter(null);
+            setLoadError(true);
           }
         }
       } finally {
@@ -87,7 +202,7 @@ export function HomePage() {
     return () => {
       ignore = true;
     };
-  }, [fallbackMediaSource]);
+  }, [sort, topTimeRange, fallbackMediaSource]);
 
   const loadMore = async () => {
     if (!after || loadingMore) {
@@ -97,7 +212,7 @@ export function HomePage() {
     setLoadingMore(true);
 
     try {
-      const result = await fetchSubredditListing(currentSource, { sort: 'hot', after });
+      const result = await fetchSubredditListing(currentSource, { sort, topTimeRange, after });
       setTrendingPosts((prev) => [...prev, ...result.posts.map(normalizePost)]);
       setAfter(result.after);
       setVisibleCount((prev) => prev + 6);
@@ -108,9 +223,21 @@ export function HomePage() {
     }
   };
 
+  const filteredPosts = useMemo(
+    () => trendingPosts.filter((post) => matchesFilter(post, filter)),
+    [trendingPosts, filter],
+  );
+
+  const visiblePosts = useMemo(
+    () => filteredPosts.slice(0, visibleCount),
+    [filteredPosts, visibleCount],
+  );
+
+  const hasMore = Boolean(after) || visibleCount < filteredPosts.length;
+
   const handleLoadMore = () => {
     const nextCount = visibleCount + 6;
-    if (nextCount > trendingPosts.length && after) {
+    if (nextCount > filteredPosts.length && after) {
       loadMore();
     } else {
       setVisibleCount(nextCount);
@@ -118,140 +245,106 @@ export function HomePage() {
   };
 
   const { nearEndRef, triggerIndex } = useNearEndLoadMore({
-    after: (after || visibleCount < trendingPosts.length) ? 'has-more' : null,
+    after: hasMore ? 'has-more' : null,
     loadingMore,
     disabled: loadMoreMode === 'button',
-    itemCount: Math.min(visibleCount, trendingPosts.length),
+    itemCount: visiblePosts.length,
     loadMore: handleLoadMore,
   });
 
-  const recentSubreddits = useMemo(() => getRecentSubreddits(), []);
-
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const nextQuery = query.trim();
-    if (!nextQuery) return;
-    navigate(`/search?q=${encodeURIComponent(nextQuery)}`);
-  };
-
   return (
-    <section className="home-page">
-      <div className="home-hero">
-        <h2>Welcome to RedAlt</h2>
-        <p>A modern, minimal Reddit client. Search for communities, browse trending posts, or dive into your saved content.</p>
-        <form className="home-search-form" onSubmit={onSubmit}>
-          <input
-            className="home-search-input"
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search posts, communities, users..."
-            aria-label="Search RedAlt"
-          />
-          <button type="submit" className="home-search-submit">
-            Search
-          </button>
-        </form>
-      </div>
-
-      <div className="home-grid">
-        <article className="home-card">
-          <h3>Popular Communities</h3>
-          <div className="home-chip-list">
-            {QUICK_SUBREDDITS.map((name) => (
-              <Link key={name} to={`/r/${name}`} className="home-chip">
-                r/{name}
-              </Link>
+    <section className="home-page trending-page">
+      <header className="trending-header">
+        <h2>Trending</h2>
+        <div className="trending-toolbar">
+          <div className="trending-tabs" role="tablist" aria-label="Sort trending posts">
+            {SORT_TABS.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={sort === tab.value}
+                className={sort === tab.value ? 'trending-tab trending-tab-active' : 'trending-tab'}
+                onClick={() => setSort(tab.value)}
+              >
+                {tab.label}
+              </button>
             ))}
           </div>
-        </article>
-
-        <article className="home-card">
-          <h3>Your Library</h3>
-          <div className="home-chip-list">
-            <Link to="/saved" className="home-chip">
-              <span className="home-chip-icon">★</span> Saved posts
-            </Link>
-            <Link to="/history" className="home-chip">
-              <span className="home-chip-icon">◷</span> Watch history
-            </Link>
-            <Link to="/search?q=trending" className="home-chip">
-              <span className="home-chip-icon">▸</span> Search trending
-            </Link>
-          </div>
-          {recentSubreddits.length > 0 && (
-            <div className="home-recent-subreddits">
-              <p className="home-recent-label">Recently visited:</p>
-              <div className="home-chip-list">
-                {recentSubreddits.map((name) => (
-                  <Link key={name} to={`/r/${name}`} className="home-chip home-chip-sm">
-                    r/{name}
-                  </Link>
-                ))}
-              </div>
-            </div>
+          {sort === 'top' && (
+            <select
+              className="trending-time-range"
+              value={topTimeRange}
+              onChange={(event) => setTopTimeRange(event.target.value as TopTimeRange)}
+              aria-label="Top time range"
+            >
+              {TIME_RANGES.map((range) => (
+                <option key={range.value} value={range.value}>
+                  {range.label}
+                </option>
+              ))}
+            </select>
           )}
-        </article>
-      </div>
-
-      <article className="home-card home-trending">
-        <h3>Trending on Reddit</h3>
-        {trendingLoading ? (
-          <div className="home-trending-grid">
-            <SkeletonLoader kind="post-card" count={3} />
+          <div className="trending-filters" role="group" aria-label="Filter by media type">
+            {MEDIA_FILTERS.map((mediaFilter) => (
+              <button
+                key={mediaFilter.value}
+                type="button"
+                aria-pressed={filter === mediaFilter.value}
+                className={
+                  filter === mediaFilter.value
+                    ? 'trending-filter trending-filter-active'
+                    : 'trending-filter'
+                }
+                onClick={() => setFilter(mediaFilter.value)}
+              >
+                {mediaFilter.label}
+              </button>
+            ))}
           </div>
-        ) : trendingPosts.length > 0 ? (
-          <>
-            <div className="home-trending-grid">
-              {trendingPosts.slice(0, visibleCount).map((post, index) => (
-                <Link
-                  key={post.id}
-                  to={`/r/${post.subreddit}/comments/${post.id}`}
-                  className="home-trending-card"
-                  state={{ fallbackPost: post }}
-                >
-                  {index === triggerIndex && (after || visibleCount < trendingPosts.length) && (
+        </div>
+      </header>
+
+      {trendingLoading ? (
+        <div className="trending-grid">
+          <SkeletonLoader kind="post-card" count={6} />
+        </div>
+      ) : loadError && trendingPosts.length === 0 ? (
+        <p className="trending-empty">Could not load trending posts. Try browsing a community from the sidebar.</p>
+      ) : (
+        <>
+          {visiblePosts.length > 0 ? (
+            <div className="trending-grid">
+              {visiblePosts.map((post, index) => (
+                <div key={post.id} className="trending-grid-item">
+                  {index === triggerIndex && hasMore && (
                     <div ref={nearEndRef} className="near-end-trigger" />
                   )}
-                  <div className="home-trending-media">
-                    {post.media.type !== 'text' && post.media.type !== 'link' ? (
-                      <RenderMedia post={post} mode="shorts" />
-                    ) : (
-                      <div className="home-trending-placeholder">
-                        <span className="home-trending-placeholder-icon">📄</span>
-                      </div>
-                    )}
-                  </div>
-                  <div className="home-trending-info">
-                    <h4>{post.title}</h4>
-                    <p className="home-trending-meta">
-                      r/{post.subreddit} · {post.score} points
-                    </p>
-                  </div>
-                </Link>
+                  <TrendingCard post={post} />
+                </div>
               ))}
             </div>
-            <div className="home-trending-actions" style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap' }}>
-              {(visibleCount < trendingPosts.length || after) && (
-                <button
-                  type="button"
-                  className="home-search-submit"
-                  style={{ margin: 0, padding: '0.5rem 1.5rem', height: 'auto' }}
-                  disabled={loadingMore}
-                  onClick={handleLoadMore}
-                >
-                  {loadingMore ? 'Loading...' : 'Load more posts'}
-                </button>
-              )}
-              <Link to="/r/popular" className="home-trending-more" style={{ margin: 0 }}>
-                Browse more popular posts →
-              </Link>
-            </div>
-          </>
-        ) : (
-          <p className="home-trending-empty">Could not load trending posts. Try browsing a community above.</p>
-        )}
-      </article>
+          ) : (
+            <p className="trending-empty">No loaded posts match this filter. Try another filter or load more posts.</p>
+          )}
+          <div className="trending-actions">
+            {hasMore && (
+              <button
+                type="button"
+                className="home-search-submit"
+                style={{ margin: 0, padding: '0.5rem 1.5rem', height: 'auto' }}
+                disabled={loadingMore}
+                onClick={handleLoadMore}
+              >
+                {loadingMore ? 'Loading...' : 'Load more posts'}
+              </button>
+            )}
+            <Link to="/r/popular" className="home-trending-more" style={{ margin: 0 }}>
+              Browse more popular posts →
+            </Link>
+          </div>
+        </>
+      )}
     </section>
   );
 }
