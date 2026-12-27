@@ -23,7 +23,13 @@ export function PostThumbnail({ post }: { post: NormalizedPost }) {
   }, [url]);
 
   if (!url || failed) {
-    return <div className="post-thumbnail-placeholder" aria-hidden="true">TEXT</div>;
+    return (
+      <div className="post-thumbnail-placeholder" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M4 6h16M4 10h16M4 14h10" />
+        </svg>
+      </div>
+    );
   }
 
   return (

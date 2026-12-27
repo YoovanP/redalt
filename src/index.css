@@ -1769,6 +1769,28 @@ article[data-focused='true'] > .post-card {
   background: var(--media-bg);
 }
 
+.post-thumbnail {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.post-thumbnail-placeholder {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  opacity: 0.55;
+}
+
+.post-thumbnail-placeholder svg {
+  width: 28px;
+  height: 28px;
+}
+
 .home-trending-info h4 {
   margin: 0;
   font-size: 0.92rem;
