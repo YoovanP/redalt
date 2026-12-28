@@ -11,6 +11,7 @@ import {
   type LibraryItem,
 } from '../lib/localLibrary';
 import type { NormalizedPost } from '../types/reddit';
+import { PostActionIcon } from '../components/PostActionIcon';
 
 type LibraryPageProps = {
   mode: 'saved' | 'history';
@@ -119,30 +120,48 @@ export function LibraryPage({ mode }: LibraryPageProps) {
 
             <div className="post-actions">
               <Link
-                className="post-action-button"
+                className="post-action-button post-action-icon-button"
                 to={`/r/${item.subreddit}/comments/${item.id}`}
                 state={{ fallbackPost: getFallbackPost(item) }}
                 target={openInNewTab ? '_blank' : undefined}
                 rel={openInNewTab ? 'noopener noreferrer' : undefined}
+                aria-label="Open in RedAlt"
+                title="Open in RedAlt"
               >
-                Open in RedAlt
+                <PostActionIcon name="book-open" />
               </Link>
-              <a className="post-action-button" href={`https://www.reddit.com${item.permalink}`} target="_blank" rel="noreferrer">
-                Open on Reddit
+              <a
+                className="post-action-button post-action-icon-button"
+                href={`https://www.reddit.com${item.permalink}`}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open on Reddit"
+                title="Open on Reddit"
+              >
+                <PostActionIcon name="globe" />
               </a>
-              <a className="post-action-button" href={item.outboundUrl} target="_blank" rel="noreferrer">
-                Open source
+              <a
+                className="post-action-button post-action-icon-button"
+                href={item.outboundUrl}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open source"
+                title="Open source"
+              >
+                <PostActionIcon name="external" />
               </a>
               {mode === 'saved' && (
                 <button
                   type="button"
-                  className="post-action-button"
+                  className="post-action-button post-action-icon-button"
                   onClick={() => {
                     removeSavedPost(item.id);
                     refresh();
                   }}
+                  aria-label="Remove from saved"
+                  title="Remove"
                 >
-                  Remove
+                  <PostActionIcon name="trash" />
                 </button>
               )}
             </div>

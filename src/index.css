@@ -1390,7 +1390,7 @@ input:focus, select:focus {
 .subreddit-form button,
 .load-more,
 .gallery-controls button,
-.post-links button {
+.post-links button:not(.post-action-button) {
   border: 1px solid var(--input-border);
   background: var(--input-bg);
   color: var(--text);
@@ -1401,7 +1401,7 @@ input:focus, select:focus {
 .subreddit-form button,
 .custom-feed-form button,
 .load-more,
-.post-links button,
+.post-links button:not(.post-action-button),
 .menu-toggle {
   min-height: 38px;
 }
@@ -1891,6 +1891,66 @@ article[data-focused='true'] > .post-card {
 .post-action-button:hover::after {
   width: 80px;
   height: 80px;
+}
+
+.post-action-button.post-action-icon-button {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 10px;
+  flex: 0 0 auto;
+}
+
+.post-action-icon-button svg {
+  position: relative;
+  z-index: 1;
+  display: block;
+}
+
+.post-action-icon-button[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--link) 60%, var(--input-border));
+  color: var(--link);
+}
+
+.post-action-icon-success {
+  border-color: var(--link);
+  color: var(--link);
+}
+
+.post-action-icon-error {
+  border-color: #e5534b;
+  color: #e5534b;
+}
+
+.post-card-compact .post-action-button.post-action-icon-button {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  border-radius: 8px;
+}
+
+.post-card-compact .post-action-button.post-action-icon-button:hover {
+  border-color: var(--link);
+  background: color-mix(in srgb, var(--input-bg) 88%, var(--link) 12%);
+}
+
+.post-card-compact .post-action-button.post-action-icon-button[aria-pressed='true'],
+.post-card-compact .post-action-button.post-action-icon-button.post-action-icon-success {
+  border-color: var(--link);
+  background: color-mix(in srgb, var(--input-bg) 86%, var(--link) 14%);
+  color: var(--link);
+}
+
+.post-card-compact .post-action-button.post-action-icon-button.post-action-icon-error {
+  border-color: #e5534b;
+  background: color-mix(in srgb, var(--input-bg) 86%, #e5534b 14%);
+  color: #e5534b;
 }
 
 .post-card header {

@@ -9,6 +9,7 @@ import { normalizePost } from '../lib/normalizePost';
 import { fetchPostDetail, getRememberedPost } from '../lib/redditApi';
 import { useUiSettings } from '../lib/uiSettings';
 import type { NormalizedPost, PostDetailResult, RedditComment } from '../types/reddit';
+import { PostActionIcon } from '../components/PostActionIcon';
 
 const TOP_LEVEL_COMMENTS_STEP = 5;
 
@@ -266,14 +267,54 @@ export function PostDetailPage() {
       )}
 
       <p className="post-links">
-        <a href={`https://www.reddit.com${normalized.permalink}`} target="_blank" rel="noreferrer">
-          Open discussion on Reddit
+        <a
+          className="post-action-button post-action-icon-button"
+          href={`https://www.reddit.com${normalized.permalink}`}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Open discussion on Reddit"
+          title="Open discussion on Reddit"
+        >
+          <PostActionIcon name="globe" />
         </a>
-        <button type="button" onClick={() => setSaved(toggleSavedPost(normalized))}>
-          {saved ? 'Unsave' : 'Save'}
+        <button
+          type="button"
+          className="post-action-button post-action-icon-button"
+          onClick={() => setSaved(toggleSavedPost(normalized))}
+          aria-label={saved ? 'Unsave post' : 'Save post'}
+          aria-pressed={saved}
+          title={saved ? 'Unsave' : 'Save'}
+        >
+          <PostActionIcon name="bookmark" filled={saved} />
         </button>
-        <button type="button" onClick={onShare}>
-          {shareState === 'idle' ? 'Share' : shareState === 'done' ? 'Shared' : 'Failed'}
+        <button
+          type="button"
+          className={`post-action-button post-action-icon-button${
+            shareState === 'done'
+              ? ' post-action-icon-success'
+              : shareState === 'error'
+                ? ' post-action-icon-error'
+                : ''
+          }`}
+          onClick={onShare}
+          aria-label={
+            shareState === 'done'
+              ? 'Post shared'
+              : shareState === 'error'
+                ? 'Share failed'
+                : 'Share post'
+          }
+          title={
+            shareState === 'done'
+              ? 'Shared'
+              : shareState === 'error'
+                ? 'Failed to share'
+                : 'Share'
+          }
+        >
+          <PostActionIcon
+            name={shareState === 'done' ? 'check' : shareState === 'error' ? 'alert' : 'share'}
+          />
         </button>
       </p>
 

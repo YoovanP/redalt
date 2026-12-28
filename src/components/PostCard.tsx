@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { isPostSaved, toggleSavedPost } from '../lib/localLibrary';
 import { MarkdownText } from './MarkdownText';
 import { RenderMedia } from './media/RenderMedia';
+import { PostActionIcon } from './PostActionIcon';
 import { useUiSettings, type CardMode } from '../lib/uiSettings';
 import type { NormalizedPost } from '../types/reddit';
 
@@ -124,39 +125,86 @@ export function PostCard({ post, cardMode = 'default' }: PostCardProps) {
       {showInfoBlock && (
         <footer className="post-actions">
           <Link
-            className="post-action-button"
+            className="post-action-button post-action-icon-button"
             to={postDetailPath}
             state={postRouteState}
             onClick={rememberSubredditScroll}
             target={openInNewTab ? '_blank' : undefined}
             rel={openInNewTab ? 'noopener noreferrer' : undefined}
+            aria-label="View comments"
+            title="Comments"
           >
-            Comments
+            <PostActionIcon name="comments" />
           </Link>
-          <button type="button" className="post-action-button" onClick={onShare}>
-            {shareState === 'idle' ? 'Share' : shareState === 'done' ? 'Shared' : 'Failed'}
+          <button
+            type="button"
+            className={`post-action-button post-action-icon-button${
+              shareState === 'done'
+                ? ' post-action-icon-success'
+                : shareState === 'error'
+                  ? ' post-action-icon-error'
+                  : ''
+            }`}
+            onClick={onShare}
+            aria-label={
+              shareState === 'done'
+                ? 'Post shared'
+                : shareState === 'error'
+                  ? 'Share failed'
+                  : 'Share post'
+            }
+            title={
+              shareState === 'done'
+                ? 'Shared'
+                : shareState === 'error'
+                  ? 'Failed to share'
+                  : 'Share'
+            }
+          >
+            <PostActionIcon
+              name={shareState === 'done' ? 'check' : shareState === 'error' ? 'alert' : 'share'}
+            />
           </button>
           <button
             type="button"
-            className="post-action-button"
+            className="post-action-button post-action-icon-button"
             onClick={() => setSaved(toggleSavedPost(post))}
+            aria-label={saved ? 'Unsave post' : 'Save post'}
+            aria-pressed={saved}
+            title={saved ? 'Unsave' : 'Save'}
           >
-            {saved ? 'Unsave' : 'Save'}
+            <PostActionIcon name="bookmark" filled={saved} />
           </button>
-          <a className="post-action-button" href={`https://www.reddit.com${post.permalink}`} target="_blank" rel="noreferrer">
-            Open on Reddit
+          <a
+            className="post-action-button post-action-icon-button"
+            href={`https://www.reddit.com${post.permalink}`}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Open on Reddit"
+            title="Open on Reddit"
+          >
+            <PostActionIcon name="globe" />
           </a>
-          <a className="post-action-button" href={post.outboundUrl} target="_blank" rel="noreferrer">
-            Open source
+          <a
+            className="post-action-button post-action-icon-button"
+            href={post.outboundUrl}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Open source"
+            title="Open source"
+          >
+            <PostActionIcon name="external" />
           </a>
 
           {isContentOnly && (
             <button
               type="button"
-              className="post-action-button"
+              className="post-action-button post-action-icon-button"
               onClick={() => setShowContentInfo(false)}
+              aria-label="Hide post info"
+              title="Hide info"
             >
-              Hide info
+              <PostActionIcon name="eye-off" />
             </button>
           )}
         </footer>
